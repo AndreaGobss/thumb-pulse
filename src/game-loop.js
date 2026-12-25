@@ -11,6 +11,10 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     maxCombo: 0,
     targets: [],
     effects: [],
+    // Screen shake in corso ({ startedAt, durationMs, intensityPx }) o null
+    shake: null,
+    // Timestamp (performance.now) dell'ultimo colpo riuscito, usato dal pulse del glow di combo
+    lastComboAt: null,
   };
 
   let rafId = null;
@@ -19,10 +23,15 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
   let nextSpawnTime = 0;
 
   function vibrate(durationMs) {
-    if (!CONFIG.haptics.enabled || typeof navigator.vibrate !== 'function') {
+    // Feature-check: iOS Safari non espone navigator.vibrate
+    if (!CONFIG.haptics.enabled || !navigator.vibrate) {
       return;
     }
     navigator.vibrate(durationMs);
+  }
+
+  function randomRange(min, max) {
+    return min + Math.random() * (max - min);
   }
 
   function getGradeColor(grade) {
@@ -35,40 +44,123 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     return CONFIG.colors.missFeedback;
   }
 
-  function pushHitEffects(target, grade, now) {
+  /** Testo floating PERFECT / GOOD / MISS (disattivabile da CONFIG.juice.floatingText). */
+  function pushJudgmentLabel(nx, ny, text, color, now) {
+    if (!CONFIG.juice.floatingText.enabled) {
+      return;
+    }
+    state.effects.push({
+      kind: 'label',
+      nx,
+      ny,
+      text,
+      color,
+      createdAt: now,
+      durationMs: CONFIG.effects.judgmentDurationMs,
+    });
+  }
+
+  /**
+   * Particelle leggere. Le direzioni sono pre-calcolate qui; il renderer le anima in forma chiusa
+   * (posizione = f(t)), senza integrare fisica frame per frame.
+   * directionRad === null -> burst radiale (angoli equidistribuiti + jitter);
+   * altrimenti cono di apertura swipeConeDeg centrato sulla direzione reale del flick.
+   */
+  function pushParticles(nx, ny, color, now, directionRad = null) {
+    const cfg = CONFIG.juice.particles;
+    if (!cfg.enabled || cfg.count <= 0) {
+      return;
+    }
+
+    const coneRad = (cfg.swipeConeDeg * Math.PI) / 180;
+    const particles = [];
+    for (let i = 0; i < cfg.count; i += 1) {
+      const angle =
+        directionRad === null
+          ? (i / cfg.count) * Math.PI * 2 + randomRange(-0.25, 0.25)
+          : directionRad + randomRange(-0.5, 0.5) * coneRad;
+
+      particles.push({
+        cos: Math.cos(angle),
+        sin: Math.sin(angle),
+        distancePx: randomRange(cfg.distanceMinPx, cfg.distanceMaxPx),
+        sizePx: randomRange(cfg.sizeMinPx, cfg.sizeMaxPx),
+      });
+    }
+
+    state.effects.push({
+      kind: 'particles',
+      nx,
+      ny,
+      color,
+      particles,
+      createdAt: now,
+      durationMs: cfg.durationMs,
+    });
+  }
+
+  function triggerShake(now) {
+    const cfg = CONFIG.juice.shake;
+    if (!cfg.enabled) {
+      return;
+    }
+    state.shake = { startedAt: now, durationMs: cfg.durationMs, intensityPx: cfg.intensityPx };
+  }
+
+  function pushHitEffects(target, grade, now, { withLabel = true, directionRad = null } = {}) {
     const color = getGradeColor(grade);
-    state.effects.push(
-      {
-        kind: 'ring',
-        nx: target.nx,
-        ny: target.ny,
-        color,
-        expandScale: 0.9,
-        createdAt: now,
-        durationMs: CONFIG.effects.hitPulseDurationMs,
-      },
-      {
+    const juice = CONFIG.juice;
+
+    // Anello d'onda che si espande e sfuma
+    state.effects.push({
+      kind: 'ring',
+      nx: target.nx,
+      ny: target.ny,
+      color,
+      expandScale: juice.wave.expandScale,
+      createdAt: now,
+      durationMs: juice.wave.durationMs,
+    });
+
+    if (juice.colorFlash.enabled) {
+      state.effects.push({
         kind: 'flash',
         nx: target.nx,
         ny: target.ny,
         color,
         createdAt: now,
         durationMs: CONFIG.effects.hitPulseDurationMs * 0.75,
-      },
-      {
-        kind: 'label',
+      });
+    }
+
+    // Pop elastico: il target è già stato rimosso, quindi il renderer ridisegna uno snapshot
+    if (juice.pop.enabled) {
+      state.effects.push({
+        kind: 'pop',
         nx: target.nx,
         ny: target.ny,
-        text: grade === 'perfect' ? 'PERFECT' : 'GOOD',
-        color,
+        snapshot: { type: target.type, side: target.side, status: 'active' },
         createdAt: now,
-        durationMs: CONFIG.effects.judgmentDurationMs,
-      }
-    );
+        durationMs: juice.pop.durationMs,
+      });
+    }
+
+    if (withLabel) {
+      pushJudgmentLabel(
+        target.nx,
+        target.ny,
+        grade === 'perfect' ? 'PERFECT' : 'GOOD',
+        color,
+        now
+      );
+    }
+
+    pushParticles(target.nx, target.ny, color, now, directionRad);
   }
 
-  function pushSwipeHitEffects(target, grade, now) {
-    pushHitEffects(target, grade, now);
+  /** flickAngleRad è la direzione reale del gesto (non quella richiesta dal target). */
+  function pushSwipeHitEffects(target, grade, now, flickAngleRad) {
+    pushHitEffects(target, grade, now, { directionRad: flickAngleRad });
     state.effects.push({
       kind: 'swipeStreak',
       nx: target.nx,
@@ -104,16 +196,11 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
           createdAt: now,
           durationMs: CONFIG.effects.missFadeDurationMs,
         },
-        {
-          kind: 'label',
-          nx: target.nx,
-          ny: target.ny,
-          text: 'MISS',
-          color: CONFIG.colors.missFeedback,
-          createdAt: now,
-          durationMs: CONFIG.effects.judgmentDurationMs,
-        }
       );
+
+      if (CONFIG.juice.floatingText.showMiss) {
+        pushJudgmentLabel(target.nx, target.ny, 'MISS', CONFIG.colors.missFeedback, now);
+      }
     }
   }
 
@@ -186,6 +273,7 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
 
     state.score += points;
     state.combo += 1;
+    state.lastComboAt = performance.now();
     if (state.combo > state.maxCombo) {
       state.maxCombo = state.combo;
     }
@@ -273,7 +361,7 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       removeTargetsByIds(new Set([bestCandidate.id]));
       awardPoints(bestGrade, false);
       pushHitEffects(bestCandidate, bestGrade, pointer.time);
-      audio.playHit(bestGrade, false);
+      audio.playHit({ kind: 'tap', grade: bestGrade, combo: state.combo });
       vibrate(CONFIG.haptics.hitDurationMs);
       return;
     }
@@ -288,7 +376,7 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       bestCandidate.armedPointerId = pointer.pointerId;
       bestCandidate.armedGrade = bestGrade;
       pushArmEffect(bestCandidate, pointer.time);
-      audio.playArm();
+      audio.playArm(state.combo);
       return;
     }
 
@@ -306,8 +394,19 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     removeTargetsByIds(new Set([partner.id, bestCandidate.id]));
     awardPoints(combinedGrade, true);
 
-    pushHitEffects(partner, combinedGrade, pointer.time);
-    pushHitEffects(bestCandidate, combinedGrade, pointer.time);
+    // Un solo testo, centrato tra i due nodi; ring/pop/particelle su entrambi
+    pushHitEffects(partner, combinedGrade, pointer.time, { withLabel: false });
+    pushHitEffects(bestCandidate, combinedGrade, pointer.time, { withLabel: false });
+    pushJudgmentLabel(
+      (partner.nx + bestCandidate.nx) / 2,
+      (partner.ny + bestCandidate.ny) / 2,
+      combinedGrade === 'perfect' ? 'PERFECT' : 'GOOD',
+      getGradeColor(combinedGrade),
+      pointer.time
+    );
+    if (CONFIG.juice.shake.onDouble) {
+      triggerShake(pointer.time);
+    }
     state.effects.push({
       kind: 'linkFlash',
       nx1: partner.nx,
@@ -319,7 +418,7 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       durationMs: CONFIG.effects.hitPulseDurationMs,
     });
 
-    audio.playHit(combinedGrade, true);
+    audio.playHit({ kind: 'double', grade: combinedGrade, combo: state.combo });
     vibrate(CONFIG.haptics.doubleHitDurationMs);
   }
 
@@ -371,8 +470,11 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
 
     removeTargetsByIds(new Set([target.id]));
     awardPoints(grade, false, true);
-    pushSwipeHitEffects(target, grade, pointer.time);
-    audio.playHit(grade, false);
+    pushSwipeHitEffects(target, grade, pointer.time, gestureAngle);
+    if (CONFIG.juice.shake.onSwipe) {
+      triggerShake(pointer.time);
+    }
+    audio.playHit({ kind: 'swipe', grade, combo: state.combo });
     vibrate(CONFIG.haptics.swipeHitDurationMs);
   }
 
@@ -424,6 +526,13 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     for (const fx of state.effects) {
       fx.createdAt += skippedMs;
     }
+
+    if (state.shake) {
+      state.shake.startedAt += skippedMs;
+    }
+    if (state.lastComboAt !== null) {
+      state.lastComboAt += skippedMs;
+    }
   }
 
   function update(now) {
@@ -473,6 +582,10 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
 
     // 3. Rimozione effetti visivi terminati
     state.effects = state.effects.filter((fx) => now - fx.createdAt < fx.durationMs);
+
+    if (state.shake && now - state.shake.startedAt >= state.shake.durationMs) {
+      state.shake = null;
+    }
   }
 
   function tick() {

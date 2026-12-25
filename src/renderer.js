@@ -16,6 +16,8 @@ export function createRenderer(canvas) {
   let height = 1;
   let dpr = 1;
   let safeAreaTop = 0;
+  let comboGlowLevel = 0; // 0..1, interpolato per evitare accensioni/spegnimenti bruschi
+  let lastRenderTime = null;
 
   function getTargetRadius() {
     const { radiusRatio, minRadiusPx, maxRadiusPx } = CONFIG.target;
@@ -61,6 +63,79 @@ export function createRenderer(canvas) {
     gradient.addColorStop(1, 'rgba(11, 14, 23, 0)');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, height);
+  }
+
+  /**
+   * Alone sottile ai bordi (gradiente radiale trasparente al centro) quando la combo supera la soglia.
+   * Il livello sale/scende con un easing esponenziale e riceve un piccolo pulse a ogni colpo.
+   */
+  function drawComboGlow(state, now, dtSeconds) {
+    const g = CONFIG.juice.comboGlow;
+    if (!g.enabled) {
+      return;
+    }
+
+    const span = Math.max(1, g.fullAtCombo - g.threshold);
+    const targetLevel =
+      state.combo >= g.threshold ? clamp((state.combo - g.threshold + 1) / span, 0, 1) : 0;
+    comboGlowLevel += (targetLevel - comboGlowLevel) * clamp(g.easePerSecond * dtSeconds, 0, 1);
+
+    let pulse = 0;
+    if (state.lastComboAt !== null) {
+      const age = now - state.lastComboAt;
+      if (age >= 0 && age < g.pulseDurationMs) {
+        pulse = 1 - age / g.pulseDurationMs;
+      }
+    }
+
+    const alpha = comboGlowLevel * (g.maxAlpha + pulse * g.pulseBoost);
+    if (alpha < 0.004) {
+      return;
+    }
+
+    const rgb = CONFIG.colors.comboGlowRgb;
+    const innerRadius = Math.min(width, height) * g.innerRadiusRatio;
+    const outerRadius = Math.hypot(width, height) / 2;
+    const gradient = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      innerRadius,
+      width / 2,
+      height / 2,
+      outerRadius
+    );
+    gradient.addColorStop(0, `rgba(${rgb}, 0)`);
+    gradient.addColorStop(1, `rgba(${rgb}, 1)`);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
+  /**
+   * Offset dello screen shake: oscillazione sinusoidale con ampiezza che decade in modo quadratico.
+   * Si applica solo al mondo di gioco (non all'HUD) e non tocca le coordinate di input.
+   */
+  function getShakeOffset(state, now) {
+    const shake = state.shake;
+    if (!shake) {
+      return { x: 0, y: 0 };
+    }
+
+    const elapsed = now - shake.startedAt;
+    if (elapsed < 0 || elapsed >= shake.durationMs) {
+      return { x: 0, y: 0 };
+    }
+
+    const decay = (1 - elapsed / shake.durationMs) ** 2;
+    const phase = (elapsed / 1000) * Math.PI * 2 * CONFIG.juice.shake.frequencyHz;
+    return {
+      x: Math.sin(phase) * shake.intensityPx * decay,
+      // Frequenza verticale incommensurabile con quella orizzontale: moto meno meccanico
+      y: Math.cos(phase * 1.3) * shake.intensityPx * decay * 0.7,
+    };
   }
 
   function drawComfortZoneGuide() {
@@ -311,7 +386,7 @@ export function createRenderer(canvas) {
         const x = fx.nx * width;
         const y = fx.ny * height;
 
-        ctx.globalAlpha = fade * 0.45;
+        ctx.globalAlpha = fade * CONFIG.juice.colorFlash.alpha;
         ctx.beginPath();
         ctx.arc(x, y, radius * (1 + 0.25 * t), 0, Math.PI * 2);
         ctx.fillStyle = fx.color;
@@ -343,13 +418,41 @@ export function createRenderer(canvas) {
         ctx.lineTo(travel, 0);
         ctx.stroke();
         ctx.restore();
+      } else if (fx.kind === 'pop') {
+        // Pop elastico: oscillazione smorzata (parte da scala 1, sale rapida, rimbalza e si spegne)
+        const pop = CONFIG.juice.pop;
+        const bump = pop.amplitude * Math.exp(-pop.damping * t) * Math.sin(t * Math.PI * 2 * pop.cycles);
+        const palette = getTargetPalette(fx.snapshot);
+
+        ctx.globalAlpha = fade ** 1.4;
+        ctx.beginPath();
+        ctx.arc(fx.nx * width, fx.ny * height, radius * (1 + bump), 0, Math.PI * 2);
+        ctx.fillStyle = palette.fill;
+        ctx.fill();
+        ctx.lineWidth = CONFIG.target.targetBorderWidth;
+        ctx.strokeStyle = palette.stroke;
+        ctx.stroke();
+      } else if (fx.kind === 'particles') {
+        // easeOutCubic: partono veloci dal bordo del cerchio e rallentano
+        const eased = 1 - (1 - t) ** 3;
+        const cx = fx.nx * width;
+        const cy = fx.ny * height;
+
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = fx.color;
+        for (const p of fx.particles) {
+          const dist = radius * 0.7 + p.distancePx * eased;
+          ctx.beginPath();
+          ctx.arc(cx + p.cos * dist, cy + p.sin * dist, p.sizePx * (1 - 0.5 * t), 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (fx.kind === 'label') {
         const x = fx.nx * width;
         const y = fx.ny * height - CONFIG.effects.judgmentRisePx * t;
 
         ctx.globalAlpha = fade;
         ctx.fillStyle = fx.color;
-        ctx.font = '700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.font = `700 ${CONFIG.juice.floatingText.fontSizePx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(fx.text, x, y);
@@ -394,8 +497,18 @@ export function createRenderer(canvas) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const radius = getTargetRadius();
+    const dtSeconds =
+      lastRenderTime === null ? 0 : clamp((now - lastRenderTime) / 1000, 0, CONFIG.loop.maxDtSeconds);
+    lastRenderTime = now;
 
+    // Sfondo e glow restano fermi: solo il mondo di gioco trema
     drawBackground();
+    drawComboGlow(state, now, dtSeconds);
+
+    const shake = getShakeOffset(state, now);
+    ctx.save();
+    ctx.translate(shake.x, shake.y);
+
     drawComfortZoneGuide();
     drawDoubleLinks(state.targets);
 
@@ -404,6 +517,8 @@ export function createRenderer(canvas) {
     }
 
     drawEffects(state.effects, now, radius);
+    ctx.restore();
+
     drawHud(state);
   }
 

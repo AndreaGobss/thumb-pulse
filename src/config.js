@@ -130,18 +130,144 @@ export const CONFIG = {
     hudPrimary: '#f8fafc',
     hudSecondary: 'rgba(248, 250, 252, 0.62)',
     hudComboAccent: '#facc15',
+
+    // Tripletta RGB (senza alpha) usata dal glow di combo: l'alpha viene calcolata dal renderer
+    comboGlowRgb: '250, 204, 21',
+
+    // Bottone mute (applicati come CSS custom properties da main.js)
+    muteButtonBg: 'rgba(255, 255, 255, 0.07)',
+    muteButtonIcon: 'rgba(248, 250, 252, 0.62)',
+    muteButtonIconMuted: 'rgba(251, 113, 133, 0.9)',
+  },
+
+  // Juice visivo: tutto disattivabile/regolabile da qui
+  juice: {
+    // Pop elastico del cerchio colpito: oscillazione smorzata sin * exp(-damping * t)
+    pop: {
+      enabled: true,
+      amplitude: 0.35,
+      durationMs: 260,
+      cycles: 1.25,
+      damping: 3,
+    },
+    // Anello d'onda che si espande e sfuma
+    wave: {
+      expandScale: 1.1,
+      durationMs: 340,
+    },
+    // Particelle leggere: burst radiale su tap/double, cono lungo il flick sugli swipe
+    particles: {
+      enabled: true,
+      count: 7, // consigliato 6-8
+      durationMs: 420,
+      distanceMinPx: 26,
+      distanceMaxPx: 62,
+      sizeMinPx: 2,
+      sizeMaxPx: 3.8,
+      swipeConeDeg: 50, // apertura del cono centrato sulla direzione reale del flick
+    },
+    // Testo floating PERFECT / GOOD / MISS vicino al colpo
+    floatingText: {
+      enabled: true,
+      showMiss: true,
+      fontSizePx: 13,
+    },
+    // Micro-flash cromatico pulito sul cerchio colpito (alternativa/complemento al testo)
+    colorFlash: {
+      enabled: true,
+      alpha: 0.45,
+    },
+    // Alone sottile ai bordi quando la combo supera la soglia
+    comboGlow: {
+      enabled: true,
+      threshold: 15, // combo da cui inizia il glow
+      fullAtCombo: 40, // combo a cui il glow raggiunge l'intensità massima
+      maxAlpha: 0.14, // opacità massima dell'alone (mantienila bassa)
+      pulseBoost: 0.1, // extra di opacità a ogni colpo andato a segno
+      pulseDurationMs: 260,
+      easePerSecond: 4, // velocità con cui il glow sale/scende
+      innerRadiusRatio: 0.5, // raggio interno (rispetto al lato corto) dove l'alone è trasparente
+    },
+    // Screen shake leggero, solo su double-tap e/o swipe
+    shake: {
+      enabled: true,
+      onDouble: true,
+      onSwipe: true,
+      intensityPx: 10,
+      durationMs: 150,
+      frequencyHz: 28,
+    },
   },
 
   audio: {
-    enabled: true,
-    masterVolume: 0.7,
+    enabled: true, // false = nessun AudioContext creato e bottone mute nascosto
+    masterVolume: 0.7, // 0..1
+    startMuted: false, // stato iniziale se l'utente non ha ancora scelto
+    showMuteButton: true,
+    storageKey: 'thumbpulse.muted', // persistenza della scelta mute
+
+    // Scala pentatonica di Do maggiore in registro caldo (piacevole anche su speaker da telefono)
+    rootHz: 261.63, // Do4
+    scaleSemitones: [0, 2, 4, 7, 9],
+    // Motivo ciclico di gradi della scala percorso dalla combo (0..4)
+    melodyPattern: [0, 1, 2, 3, 4, 3, 2, 1],
+    // Tetto massimo di frequenza per evitare note stridule sugli speaker mobile
+    maxFrequencyHz: 980,
+
+    // Soglie fisse di combo: invece di alzare il pitch attivano layer progressivi
+    tiers: {
+      thresholds: [10, 25, 45], // [Tier 1, Tier 2, Tier 3]
+      // Suono discreto di conferma al superamento della soglia (1 sola volta per serie)
+      announceTierUp: [false, false, true],
+      cueVolume: 0.22,
+      // Tier 1: lieve sub-armonica un'ottava sotto sui colpi perfect
+      tier1SubGain: 0.28,
+      // Tier 2: filtro più aperto + bus delay/eco persistente molto leggero e breve
+      tier2LowpassBoostHz: 1200,
+      tier2DelayMs: 155,
+      tier2DelayFeedback: 0.22,
+      tier2DelayLowpassHz: 1600,
+      tier2DelayWet: 0.18,
+      // Tier 3: leggero shimmer/detune caldo su double-tap e swipe
+      tier3DetuneCents: 8,
+      tier3ShimmerGain: 0.26,
+    },
+
+    // Volumi di picco per tipo di suono (moltiplicati per masterVolume)
+    volumes: {
+      tap: 0.5,
+      double: 0.55,
+      swipe: 0.42,
+      miss: 0.22,
+      arm: 0.14,
+    },
+    decayMs: {
+      tap: 240,
+      double: 380,
+      swipe: 260,
+      miss: 220,
+      arm: 90,
+    },
+    // Whoosh dello swipe: rumore filtrato con sweep passa-banda
+    whoosh: {
+      startHz: 500,
+      endHz: 3000,
+      q: 0.9,
+      durationMs: 150,
+    },
+    // Miss: tono basso e smorzato
+    miss: {
+      startHz: 130,
+      endHz: 85,
+      lowpassHz: 500,
+    },
   },
 
   haptics: {
     enabled: true,
-    hitDurationMs: 12,
-    doubleHitDurationMs: 20,
-    swipeHitDurationMs: 16,
-    missDurationMs: 35,
+    hitDurationMs: 6,
+    doubleHitDurationMs: [5, 18, 5],
+    swipeHitDurationMs: [5, 14, 5],
+    missDurationMs: 6,
   },
 };

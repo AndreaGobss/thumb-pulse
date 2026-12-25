@@ -43,6 +43,48 @@ body {
   background-color: var(--bg-color);
 }
 
+/* Bottone mute minimale, centrato in alto: lontano da HUD (sx/dx) e dalla comfort zone (35%-85%).
+   I colori arrivano da CONFIG.colors tramite custom properties impostate in main.js. */
+#mute-btn {
+  position: absolute;
+  top: calc(var(--safe-top) + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mute-bg, transparent);
+  color: var(--mute-icon, currentColor);
+  touch-action: none;
+  cursor: pointer;
+  outline: none;
+}
+
+#mute-btn[hidden] {
+  display: none;
+}
+
+#mute-btn .slash {
+  display: none;
+}
+
+#mute-btn[aria-pressed="true"] {
+  color: var(--mute-icon-muted, currentColor);
+}
+
+#mute-btn[aria-pressed="true"] .waves {
+  display: none;
+}
+
+#mute-btn[aria-pressed="true"] .slash {
+  display: inline;
+}
+
 #game-canvas {
   display: block;
   width: 100%;

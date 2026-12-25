@@ -1,4 +1,5 @@
 import { createAudio } from './audio.js';
+import { CONFIG } from './config.js';
 import { createGameLoop } from './game-loop.js';
 import { createInput } from './input.js';
 import { createPatternGenerator } from './patterns.js';
@@ -62,7 +63,39 @@ function bootstrap() {
     window.visualViewport.addEventListener('resize', handleResize);
   }
 
+  setupMuteButton(audio);
+
   gameLoop.start();
+}
+
+/**
+ * Bottone mute: elemento DOM fuori dal canvas, quindi non interferisce con il multi-touch del gioco.
+ * Il click è un gesto utente valido, quindi sblocca anche l'AudioContext.
+ */
+function setupMuteButton(audio) {
+  const button = document.getElementById('mute-btn');
+  if (!button || !CONFIG.audio.enabled || !CONFIG.audio.showMuteButton) {
+    return;
+  }
+
+  button.style.setProperty('--mute-bg', CONFIG.colors.muteButtonBg);
+  button.style.setProperty('--mute-icon', CONFIG.colors.muteButtonIcon);
+  button.style.setProperty('--mute-icon-muted', CONFIG.colors.muteButtonIconMuted);
+
+  const refresh = () => {
+    const muted = audio.isMuted();
+    button.setAttribute('aria-pressed', String(muted));
+    button.setAttribute('aria-label', muted ? 'Attiva audio' : 'Silenzia audio');
+  };
+
+  button.addEventListener('click', () => {
+    audio.unlock();
+    audio.toggleMuted();
+    refresh();
+  });
+
+  refresh();
+  button.hidden = false;
 }
 
 bootstrap();
