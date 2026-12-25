@@ -1,0 +1,318 @@
+import { CONFIG } from './config.js';
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * Renderer Canvas 2D con gestione esplicita di devicePixelRatio (DPR).
+ * Tutte le coordinate di disegno sono espresse in pixel CSS logici;
+ * il buffer interno viene scalato con ctx.setTransform(dpr, 0, 0, dpr, 0, 0).
+ */
+export function createRenderer(canvas) {
+  const ctx = canvas.getContext('2d');
+
+  let width = 1;
+  let height = 1;
+  let dpr = 1;
+  let safeAreaTop = 0;
+
+  function getTargetRadius() {
+    const { radiusRatio, minRadiusPx, maxRadiusPx } = CONFIG.target;
+    return clamp(width * radiusRatio, minRadiusPx, maxRadiusPx);
+  }
+
+  function resize(cssWidth, cssHeight, nextDpr, nextSafeAreaTop = 0) {
+    width = Math.max(1, cssWidth);
+    height = Math.max(1, cssHeight);
+    dpr = clamp(nextDpr || 1, 1, CONFIG.render.maxDpr);
+    safeAreaTop = Math.max(0, nextSafeAreaTop);
+
+    // Dimensiona il backing store in pixel fisici per nitidezza nativa
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+
+    // Imposta trasformazione assoluta (mai cumulativa come ctx.scale)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function toPixelPos(target) {
+    return {
+      x: target.nx * width,
+      y: target.ny * height,
+    };
+  }
+
+  function drawBackground() {
+    ctx.fillStyle = CONFIG.colors.background;
+    ctx.fillRect(0, 0, width, height);
+
+    // Leggero glow radiale centrato sulla comfort zone per dare profondità
+    const glowY = height * ((CONFIG.comfortZone.top + CONFIG.comfortZone.bottom) / 2);
+    const gradient = ctx.createRadialGradient(
+      width * 0.5,
+      glowY,
+      10,
+      width * 0.5,
+      glowY,
+      Math.max(width, height) * 0.65
+    );
+    gradient.addColorStop(0, CONFIG.colors.backgroundGlow);
+    gradient.addColorStop(1, 'rgba(11, 14, 23, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  function drawComfortZoneGuide() {
+    if (!CONFIG.render.showComfortZoneGuide) {
+      return;
+    }
+
+    const { top, bottom, marginX } = CONFIG.comfortZone;
+    const x = width * marginX;
+    const y = height * top;
+    const zoneW = width * (1 - marginX * 2);
+    const zoneH = height * (bottom - top);
+
+    ctx.save();
+    ctx.strokeStyle = CONFIG.colors.comfortZoneStroke;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([6, 8]);
+    ctx.strokeRect(x, y, zoneW, zoneH);
+
+    // Linea mediana verticale molto discreta tra pollice SX e pollice DX
+    ctx.strokeStyle = CONFIG.colors.comfortZoneDivider;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.5, y);
+    ctx.lineTo(width * 0.5, y + zoneH);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawDoubleLinks(targets) {
+    const pairs = new Map();
+
+    for (const target of targets) {
+      if (target.pairId === null) {
+        continue;
+      }
+      if (!pairs.has(target.pairId)) {
+        pairs.set(target.pairId, []);
+      }
+      pairs.get(target.pairId).push(target);
+    }
+
+    ctx.save();
+    ctx.lineWidth = CONFIG.target.doubleLinkLineWidth;
+    ctx.lineCap = 'round';
+
+    for (const pair of pairs.values()) {
+      if (pair.length !== 2) {
+        continue;
+      }
+      const [a, b] = pair;
+      const posA = toPixelPos(a);
+      const posB = toPixelPos(b);
+      const isAnyArmed = a.status === 'armed' || b.status === 'armed';
+
+      ctx.strokeStyle = isAnyArmed ? CONFIG.colors.doubleLinkArmed : CONFIG.colors.doubleLink;
+      ctx.beginPath();
+      ctx.moveTo(posA.x, posA.y);
+      ctx.lineTo(posB.x, posB.y);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function getTargetPalette(target) {
+    if (target.status === 'armed') {
+      return {
+        fill: CONFIG.colors.armedFill,
+        stroke: CONFIG.colors.armedStroke,
+      };
+    }
+    if (target.type === 'double') {
+      return {
+        fill: CONFIG.colors.doubleFill,
+        stroke: CONFIG.colors.doubleStroke,
+      };
+    }
+    if (target.side === 'left') {
+      return {
+        fill: CONFIG.colors.leftFill,
+        stroke: CONFIG.colors.leftStroke,
+      };
+    }
+    return {
+      fill: CONFIG.colors.rightFill,
+      stroke: CONFIG.colors.rightStroke,
+    };
+  }
+
+  function drawTarget(target, now, radius) {
+    const { x, y } = toPixelPos(target);
+    const palette = getTargetPalette(target);
+
+    // Progresso temporale: 1.0 allo spawn -> 0.0 al momento perfetto (hitTime)
+    const remainingMs = target.hitTime - now;
+    const progress = clamp(remainingMs / CONFIG.timing.approachTimeMs, 0, 1);
+
+    // Fade-in rapido nei primi 120ms per evitare comparsa brusca
+    const ageMs = now - target.spawnTime;
+    const alpha = clamp(ageMs / 120, 0, 1);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // 1. Anello di approccio (solo finché il nodo non è già stato armato)
+    if (target.status !== 'armed') {
+      const approachScale = 1 + (CONFIG.target.approachStartScale - 1) * progress;
+      const approachRadius = radius * approachScale;
+
+      ctx.beginPath();
+      ctx.arc(x, y, approachRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = CONFIG.colors.approachRing;
+      ctx.lineWidth = CONFIG.target.approachRingLineWidth;
+      ctx.stroke();
+    } else {
+      // Halo bloccato sul nodo già colpito dal primo pollice in attesa del gemello
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 1.18, 0, Math.PI * 2);
+      ctx.strokeStyle = CONFIG.colors.armedStroke;
+      ctx.lineWidth = CONFIG.target.approachRingLineWidth;
+      ctx.stroke();
+    }
+
+    // 2. Cerchio principale del target
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = palette.fill;
+    ctx.fill();
+    ctx.lineWidth = CONFIG.target.targetBorderWidth;
+    ctx.strokeStyle = palette.stroke;
+    ctx.stroke();
+
+    // 3. Punto centrale per guidare l'occhio
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = palette.stroke;
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawEffects(effects, now, radius) {
+    ctx.save();
+
+    for (const fx of effects) {
+      const elapsed = now - fx.createdAt;
+      const t = clamp(elapsed / fx.durationMs, 0, 1);
+      const fade = 1 - t;
+
+      if (fx.kind === 'ring') {
+        const x = fx.nx * width;
+        const y = fx.ny * height;
+        const expandedRadius = radius * (1 + fx.expandScale * t);
+
+        ctx.globalAlpha = fade;
+        ctx.beginPath();
+        ctx.arc(x, y, expandedRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = Math.max(1.5, 4.5 * fade);
+        ctx.stroke();
+      } else if (fx.kind === 'flash') {
+        const x = fx.nx * width;
+        const y = fx.ny * height;
+
+        ctx.globalAlpha = fade * 0.45;
+        ctx.beginPath();
+        ctx.arc(x, y, radius * (1 + 0.25 * t), 0, Math.PI * 2);
+        ctx.fillStyle = fx.color;
+        ctx.fill();
+      } else if (fx.kind === 'linkFlash') {
+        ctx.globalAlpha = fade * 0.9;
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = CONFIG.target.doubleLinkLineWidth + 3 * fade;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(fx.nx1 * width, fx.ny1 * height);
+        ctx.lineTo(fx.nx2 * width, fx.ny2 * height);
+        ctx.stroke();
+      } else if (fx.kind === 'label') {
+        const x = fx.nx * width;
+        const y = fx.ny * height - CONFIG.effects.judgmentRisePx * t;
+
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = fx.color;
+        ctx.font = '700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(fx.text, x, y);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawHud(state) {
+    const topY = safeAreaTop + CONFIG.render.hudTopOffsetPx;
+    const padX = CONFIG.render.hudHorizontalPaddingPx;
+
+    ctx.save();
+
+    // Score a sinistra
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = CONFIG.colors.hudSecondary;
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText('SCORE', padX, topY);
+
+    ctx.fillStyle = CONFIG.colors.hudPrimary;
+    ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText(String(state.score), padX, topY + 14);
+
+    // Combo a destra
+    ctx.textAlign = 'right';
+    ctx.fillStyle = CONFIG.colors.hudSecondary;
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText('COMBO', width - padX, topY);
+
+    ctx.fillStyle = state.combo > 0 ? CONFIG.colors.hudComboAccent : CONFIG.colors.hudPrimary;
+    ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText(`${state.combo}x`, width - padX, topY + 14);
+
+    ctx.restore();
+  }
+
+  function render(state, now) {
+    // Riallinea sempre la matrice DPR per sicurezza
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const radius = getTargetRadius();
+
+    drawBackground();
+    drawComfortZoneGuide();
+    drawDoubleLinks(state.targets);
+
+    for (const target of state.targets) {
+      drawTarget(target, now, radius);
+    }
+
+    drawEffects(state.effects, now, radius);
+    drawHud(state);
+  }
+
+  return {
+    resize,
+    render,
+    getMetrics() {
+      return {
+        width,
+        height,
+        dpr,
+        targetRadius: getTargetRadius(),
+      };
+    },
+  };
+}
