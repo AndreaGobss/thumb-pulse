@@ -201,64 +201,71 @@ export const CONFIG = {
 
   audio: {
     enabled: true, // false = nessun AudioContext creato e bottone mute nascosto
-    masterVolume: 0.7, // 0..1
+    masterVolume: 0.85, // 0..1
     startMuted: false, // stato iniziale se l'utente non ha ancora scelto
     showMuteButton: true,
     storageKey: 'thumbpulse.muted', // persistenza della scelta mute
 
-    // Scala pentatonica di Do maggiore in registro caldo (piacevole anche su speaker da telefono)
-    rootHz: 261.63, // Do4
-    scaleSemitones: [0, 2, 4, 7, 9],
-    // Motivo ciclico di gradi della scala percorso dalla combo (0..4)
-    melodyPattern: [0, 1, 2, 3, 4, 3, 2, 1],
-    // Tetto massimo di frequenza per evitare note stridule sugli speaker mobile
-    maxFrequencyHz: 980,
+    // Preset click "cremoso" tarato dal Sound Lab (corpo thock + micro-transiente filtrato)
+    click: {
+      wave: 'sine',
+      bodyStartHz: 405,
+      bodyEndHz: 135,
+      bodyDecayMs: 38,
+      bodyGain: 0.78,
+      clickFilterHz: 1075,
+      clickQ: 3.2,
+      clickDecayMs: 8,
+      clickGain: 0.32,
+      warmthLowpassHz: 1850,
+      pitchJitterPct: 4,
+    },
 
-    // Soglie fisse di combo: invece di alzare il pitch attivano layer progressivi
+    // Moltiplicatori di guadagno per tipo di azione
+    volumes: {
+      tapPerfect: 1.0,
+      tapGood: 0.86,
+      double: 0.92,
+      swipe: 0.95,
+      whoosh: 0.24,
+      arm: 0.35,
+      miss: 0.22,
+    },
+
+    // Soglie fisse di combo: aggiungono layer progressivi senza snaturare il click
     tiers: {
       thresholds: [10, 25, 45], // [Tier 1, Tier 2, Tier 3]
       // Suono discreto di conferma al superamento della soglia (1 sola volta per serie)
       announceTierUp: [false, false, true],
-      cueVolume: 0.22,
-      // Tier 1: lieve sub-armonica un'ottava sotto sui colpi perfect
+      cueVolume: 0.42,
+      // Tier 1: lieve sub-thump caldo sui colpi perfect (un'ottava sotto il corpo, dry)
       tier1SubGain: 0.28,
-      // Tier 2: filtro più aperto + bus delay/eco persistente molto leggero e breve
-      tier2LowpassBoostHz: 1200,
+      tier1SubDecayMs: 55,
+      // Tier 2: apertura del filtro calore + bus delay/eco persistente corto e morbido
+      tier2LowpassBoostHz: 650,
       tier2DelayMs: 155,
-      tier2DelayFeedback: 0.22,
-      tier2DelayLowpassHz: 1600,
-      tier2DelayWet: 0.18,
-      // Tier 3: leggero shimmer/detune caldo su double-tap e swipe
-      tier3DetuneCents: 8,
-      tier3ShimmerGain: 0.26,
+      tier2DelayFeedback: 0.18,
+      tier2DelayLowpassHz: 1500,
+      tier2DelayWet: 0.14,
+      // Tier 3: leggero micro-shimmer percussivo su double-tap e swipe
+      tier3ShimmerDelayMs: 12,
+      tier3ShimmerPitchMul: 1.04,
+      tier3ShimmerGain: 0.28,
     },
 
-    // Volumi di picco per tipo di suono (moltiplicati per masterVolume)
-    volumes: {
-      tap: 0.5,
-      double: 0.55,
-      swipe: 0.42,
-      miss: 0.22,
-      arm: 0.14,
-    },
-    decayMs: {
-      tap: 240,
-      double: 380,
-      swipe: 260,
-      miss: 220,
-      arm: 90,
-    },
-    // Whoosh dello swipe: rumore filtrato con sweep passa-banda
+    // Whoosh dello swipe: rumore filtrato morbido coerente col click cremoso
     whoosh: {
-      startHz: 500,
-      endHz: 3000,
+      startHz: 420,
+      endHz: 2100,
       q: 0.9,
-      durationMs: 150,
+      durationMs: 130,
     },
-    // Miss: tono basso e smorzato
+
+    // Miss: tono basso e smorzato molto discreto (dry)
     miss: {
       startHz: 130,
       endHz: 85,
+      decayMs: 200,
       lowpassHz: 500,
     },
   },

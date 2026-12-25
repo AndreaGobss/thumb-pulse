@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="theme-color" content="#0b0e17" />
+  <title>ThumbPulse — Sound Lab</title>
+  <style>
+    :root {
+      --bg: #0b0e17;
+      --panel: #141926;
+      --panel-border: rgba(255, 255, 255, 0.08);
+      --text: #f4f7ff;
+      --muted: rgba(244, 247, 255, 0.62);
+      --accent: #38bdf8;
+      --accent-2: #a78bfa;
+      --warm: #fb923c;
+      --ok: #34d399;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 28px);
+      max-width: 520px;
+      margin: 0 auto;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 12px;
+    }
+
+    h1 {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Pad principale: latenza minima su pointerdown */
+    .pad-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .tap-pad {
+      grid-column: 1 / -1;
+      height: 112px;
+      border-radius: 18px;
+      border: 2px solid rgba(56, 189, 248, 0.55);
+      background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.22), rgba(20, 25, 38, 0.95));
+      color: var(--text);
+      font-size: 17px;
+      font-weight: 700;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      touch-action: none;
+      cursor: pointer;
+      transition: transform 60ms ease, border-color 80ms ease;
+    }
+
+    .tap-pad span {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .tap-pad.active {
+      transform: scale(0.975);
+      border-color: var(--ok);
+    }
+
+    .action-btn {
+      padding: 11px 10px;
+      border-radius: 12px;
+      border: 1px solid var(--panel-border);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      touch-action: manipulation;
+      cursor: pointer;
+    }
+
+    .action-btn:active {
+      transform: scale(0.97);
+      background: #1c2438;
+    }
+
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .preset-btn {
+      padding: 8px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--panel-border);
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .preset-btn.selected {
+      border-color: var(--accent);
+      color: var(--text);
+      background: rgba(56, 189, 248, 0.16);
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .control {
+      margin-bottom: 10px;
+    }
+
+    .control:last-child {
+      margin-bottom: 0;
+    }
+
+    .control-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      margin-bottom: 4px;
+    }
+
+    .control-val {
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      height: 24px;
+    }
+
+    .toggle-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .chip {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--panel-border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .chip.active {
+      border-color: var(--accent-2);
+      color: var(--text);
+      background: rgba(167, 139, 250, 0.18);
+    }
+
+    .footer-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .copy-btn {
+      flex: 1;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      background: rgba(52, 211, 153, 0.14);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .json-preview {
+      margin-top: 10px;
+      padding: 10px;
+      border-radius: 10px;
+      background: #080b12;
+      border: 1px solid var(--panel-border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: rgba(244, 247, 255, 0.8);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ThumbPulse Sound Lab</h1>
+    <span class="subtitle">Web Audio Click Bench</span>
+  </header>
+
+  <div class="pad-grid">
+    <button id="tap-pad" class="tap-pad" type="button">
+      TAP QUI (multi-touch)
+      <span>suona su pointerdown • prova ritmo veloce</span>
+    </button>
+    <button id="btn-double" class="action-btn" type="button">Test Double-Tap</button>
+    <button id="btn-burst" class="action-btn" type="button">Test Raffica x6</button>
+  </div>
+
+  <div id="presets" class="presets"></div>
+
+  <section class="card">
+    <div class="card-title">
+      <span>Corpo ("Thock")</span>
+      <div class="toggle-row">
+        <button id="wave-sine" class="chip active" type="button">Sine</button>
+        <button id="wave-tri" class="chip" type="button">Triangle</button>
+      </div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Pitch iniziale</span>
+        <span id="val-bodyStartHz" class="control-val"></span>
+      </div>
+      <input id="bodyStartHz" type="range" min="110" max="900" step="5" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Pitch finale</span>
+        <span id="val-bodyEndHz" class="control-val"></span>
+      </div>
+      <input id="bodyEndHz" type="range" min="45" max="450" step="5" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Durata corpo</span>
+        <span id="val-bodyDecayMs" class="control-val"></span>
+      </div>
+      <input id="bodyDecayMs" type="range" min="14" max="140" step="1" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Volume corpo</span>
+        <span id="val-bodyGain" class="control-val"></span>
+      </div>
+      <input id="bodyGain" type="range" min="0" max="1" step="0.02" />
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title"><span>Transiente (Click meccanico)</span></div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Frequenza filtro click</span>
+        <span id="val-clickFilterHz" class="control-val"></span>
+      </div>
+      <input id="clickFilterHz" type="range" min="500" max="4500" step="25" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Risonanza (Q)</span>
+        <span id="val-clickQ" class="control-val"></span>
+      </div>
+      <input id="clickQ" type="range" min="0.5" max="6" step="0.1" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Durata click</span>
+        <span id="val-clickDecayMs" class="control-val"></span>
+      </div>
+      <input id="clickDecayMs" type="range" min="2" max="30" step="1" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Volume click</span>
+        <span id="val-clickGain" class="control-val"></span>
+      </div>
+      <input id="clickGain" type="range" min="0" max="0.8" step="0.02" />
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">
+      <span>Calore &amp; Feel</span>
+      <button id="toggle-haptic" class="chip" type="button">Aptico 3ms: OFF</button>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Lowpass "cremosità"</span>
+        <span id="val-warmthLowpassHz" class="control-val"></span>
+      </div>
+      <input id="warmthLowpassHz" type="range" min="500" max="6000" step="50" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Micro-variazione pitch (±%)</span>
+        <span id="val-pitchJitterPct" class="control-val"></span>
+      </div>
+      <input id="pitchJitterPct" type="range" min="0" max="8" step="0.5" />
+    </div>
+  </section>
+
+  <div class="footer-actions">
+    <button id="btn-copy" class="copy-btn" type="button">Copia JSON parametri</button>
+  </div>
+  <pre id="json-preview" class="json-preview"></pre>
+
+  <script>
+    const PRESETS = {
+      creamyThock: {
+        label: 'Creamy Thock',
+        wave: 'sine',
+        bodyStartHz: 330,
+        bodyEndHz: 95,
+        bodyDecayMs: 42,
+        bodyGain: 0.78,
+        clickFilterHz: 1150,
+        clickQ: 1.6,
+        clickDecayMs: 9,
+        clickGain: 0.32,
+        warmthLowpassHz: 1850,
+        pitchJitterPct: 2.5,
+      },
+      woodDrop: {
+        label: 'Wood Drop',
+        wave: 'sine',
+        bodyStartHz: 510,
+        bodyEndHz: 190,
+        bodyDecayMs: 36,
+        bodyGain: 0.72,
+        clickFilterHz: 1550,
+        clickQ: 2.4,
+        clickDecayMs: 6,
+        clickGain: 0.22,
+        warmthLowpassHz: 2200,
+        pitchJitterPct: 2,
+      },
+      bubblePop: {
+        label: 'Bubble Pop',
+        wave: 'sine',
+        bodyStartHz: 230,
+        bodyEndHz: 460,
+        bodyDecayMs: 34,
+        bodyGain: 0.68,
+        clickFilterHz: 1400,
+        clickQ: 1.2,
+        clickDecayMs: 4,
+        clickGain: 0.08,
+        warmthLowpassHz: 2400,
+        pitchJitterPct: 3,
+      },
+      crispKeycap: {
+        label: 'Crisp Keycap',
+        wave: 'triangle',
+        bodyStartHz: 380,
+        bodyEndHz: 115,
+        bodyDecayMs: 28,
+        bodyGain: 0.64,
+        clickFilterHz: 2200,
+        clickQ: 1.9,
+        clickDecayMs: 7,
+        clickGain: 0.36,
+        warmthLowpassHz: 2800,
+        pitchJitterPct: 2,
+      },
+      softMarble: {
+        label: 'Soft Marble',
+        wave: 'triangle',
+        bodyStartHz: 420,
+        bodyEndHz: 260,
+        bodyDecayMs: 65,
+        bodyGain: 0.6,
+        clickFilterHz: 1300,
+        clickQ: 2.8,
+        clickDecayMs: 6,
+        clickGain: 0.24,
+        warmthLowpassHz: 1700,
+        pitchJitterPct: 2.5,
+      },
+    };
+
+    const state = { ...PRESETS.creamyThock };
+    delete state.label;
+
+    let hapticOn = false;
+    let ctx = null;
+    let master = null;
+    let warmthFilter = null;
+    let noiseBuffer = null;
+
+    function ensureAudio() {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        ctx = new AC();
+
+        warmthFilter = ctx.createBiquadFilter();
+        warmthFilter.type = 'lowpass';
+        warmthFilter.frequency.value = state.warmthLowpassHz;
+
+        master = ctx.createGain();
+        master.gain.value = 0.85;
+
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -16;
+        comp.knee.value = 20;
+        comp.ratio.value = 6;
+
+        warmthFilter.connect(master);
+        master.connect(comp);
+        comp.connect(ctx.destination);
+
+        // Rumore breve riutilizzato da tutti i transienti
+        const len = Math.floor(ctx.sampleRate * 0.2);
+        noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < len; i += 1) {
+          data[i] = Math.random() * 2 - 1;
+        }
+      }
+
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+    }
+
+    function playClick(offsetSec = 0, pitchMul = 1, gainMul = 1) {
+      ensureAudio();
+      if (!ctx) return;
+
+      const now = ctx.currentTime + 0.004 + offsetSec;
+      warmthFilter.frequency.setValueAtTime(state.warmthLowpassHz, now);
+
+      const jitter =
+        1 + ((Math.random() * 2 - 1) * state.pitchJitterPct) / 100;
+      const mult = pitchMul * jitter;
+
+      // 1. Corpo tonale (thock / pop)
+      if (state.bodyGain > 0.001) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const decay = state.bodyDecayMs / 1000;
+
+        osc.type = state.wave;
+        osc.frequency.setValueAtTime(Math.max(30, state.bodyStartHz * mult), now);
+        osc.frequency.exponentialRampToValueAtTime(
+          Math.max(30, state.bodyEndHz * mult),
+          now + decay
+        );
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(
+          Math.max(0.0001, state.bodyGain * gainMul),
+          now + 0.0025
+        );
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + decay + 0.006);
+
+        osc.connect(gain);
+        gain.connect(warmthFilter);
+        osc.start(now);
+        osc.stop(now + decay + 0.02);
+      }
+
+      // 2. Transiente meccanico (micro-burst di rumore filtrato)
+      if (state.clickGain > 0.001) {
+        const src = ctx.createBufferSource();
+        src.buffer = noiseBuffer;
+
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(state.clickFilterHz * mult, now);
+        bp.Q.setValueAtTime(state.clickQ, now);
+
+        const gain = ctx.createGain();
+        const decay = state.clickDecayMs / 1000;
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(
+          Math.max(0.0001, state.clickGain * gainMul),
+          now + 0.0012
+        );
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + decay + 0.002);
+
+        src.connect(bp);
+        bp.connect(gain);
+        gain.connect(warmthFilter);
+        src.start(now);
+        src.stop(now + decay + 0.015);
+      }
+    }
+
+    function maybeVibrate(pattern) {
+      if (hapticOn && navigator.vibrate) {
+        navigator.vibrate(pattern);
+      }
+    }
+
+    // ---------- UI wiring ----------
+    const SLIDERS = [
+      ['bodyStartHz', ' Hz'],
+      ['bodyEndHz', ' Hz'],
+      ['bodyDecayMs', ' ms'],
+      ['bodyGain', ''],
+      ['clickFilterHz', ' Hz'],
+      ['clickQ', ''],
+      ['clickDecayMs', ' ms'],
+      ['clickGain', ''],
+      ['warmthLowpassHz', ' Hz'],
+      ['pitchJitterPct', '%'],
+    ];
+
+    const jsonPreview = document.getElementById('json-preview');
+
+    function syncUI() {
+      for (const [key, unit] of SLIDERS) {
+        const input = document.getElementById(key);
+        const valEl = document.getElementById('val-' + key);
+        input.value = state[key];
+        valEl.textContent = state[key] + unit;
+      }
+
+      document.getElementById('wave-sine').classList.toggle('active', state.wave === 'sine');
+      document.getElementById('wave-tri').classList.toggle('active', state.wave === 'triangle');
+      jsonPreview.textContent = JSON.stringify(state, null, 2);
+    }
+
+    for (const [key] of SLIDERS) {
+      const input = document.getElementById(key);
+      input.addEventListener('input', () => {
+        state[key] = parseFloat(input.value);
+        syncUI();
+      });
+      input.addEventListener('change', () => {
+        playClick();
+      });
+    }
+
+    document.getElementById('wave-sine').addEventListener('click', () => {
+      state.wave = 'sine';
+      syncUI();
+      playClick();
+    });
+
+    document.getElementById('wave-tri').addEventListener('click', () => {
+      state.wave = 'triangle';
+      syncUI();
+      playClick();
+    });
+
+    // Presets
+    const presetsEl = document.getElementById('presets');
+    Object.entries(PRESETS).forEach(([id, preset], idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-btn' + (idx === 0 ? ' selected' : '');
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.preset-btn').forEach((b) => b.classList.remove('selected'));
+        btn.classList.add('selected');
+        const { label, ...params } = preset;
+        Object.assign(state, params);
+        syncUI();
+        playClick();
+      });
+      presetsEl.appendChild(btn);
+    });
+
+    // Pad principale (multi-touch reale)
+    const tapPad = document.getElementById('tap-pad');
+    tapPad.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      tapPad.classList.add('active');
+      playClick();
+      maybeVibrate(3);
+      setTimeout(() => tapPad.classList.remove('active'), 80);
+    });
+
+    document.getElementById('btn-double').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      playClick(0, 1.0, 0.9);
+      playClick(0.022, 1.18, 0.85);
+      maybeVibrate([3, 25, 3]);
+    });
+
+    document.getElementById('btn-burst').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      for (let i = 0; i < 6; i += 1) {
+        playClick(i * 0.145, 1, 1);
+      }
+    });
+
+    const hapticBtn = document.getElementById('toggle-haptic');
+    hapticBtn.addEventListener('click', () => {
+      hapticOn = !hapticOn;
+      hapticBtn.classList.toggle('active', hapticOn);
+      hapticBtn.textContent = hapticOn ? 'Aptico 3ms: ON' : 'Aptico 3ms: OFF';
+      if (hapticOn) maybeVibrate(3);
+    });
+
+    const copyBtn = document.getElementById('btn-copy');
+    copyBtn.addEventListener('click', async () => {
+      const text = JSON.stringify(state, null, 2);
+      try {
+        await navigator.clipboard.writeText(text);
+        copyBtn.textContent = 'Copiato!';
+        setTimeout(() => {
+          copyBtn.textContent = 'Copia JSON parametri';
+        }, 1200);
+      } catch (_err) {
+        copyBtn.textContent = 'Seleziona il JSON qui sotto';
+      }
+    });
+
+    syncUI();
+  </script>
+</body>
+</html>
