@@ -7,7 +7,7 @@
  * La conversione clientX/clientY -> (x, y) sottrae rect.left/rect.top senza moltiplicare
  * per dpr, mantenendo allineamento 1:1 con il canvas anche dopo resize o safe-area.
  */
-export function createInput(canvas, { onPointerDown, onPointerUp } = {}) {
+export function createInput(canvas, { onPointerDown, onPointerMove, onPointerUp } = {}) {
   const activePointers = new Map();
   let rect = canvas.getBoundingClientRect();
 
@@ -38,6 +38,9 @@ export function createInput(canvas, { onPointerDown, onPointerUp } = {}) {
     const pointer = {
       pointerId: event.pointerId,
       pointerType: event.pointerType,
+      startX: x,
+      startY: y,
+      startTime: time,
       x,
       y,
       time,
@@ -47,8 +50,27 @@ export function createInput(canvas, { onPointerDown, onPointerUp } = {}) {
     onPointerDown?.(pointer);
   }
 
+  function handlePointerMove(event) {
+    const tracked = activePointers.get(event.pointerId);
+    if (!tracked) {
+      return;
+    }
+
+    event.preventDefault();
+
+    const { x, y } = toLogicalCoords(event);
+    const time = performance.now();
+
+    tracked.x = x;
+    tracked.y = y;
+    tracked.time = time;
+
+    onPointerMove?.({ ...tracked });
+  }
+
   function handlePointerRelease(event) {
-    if (!activePointers.has(event.pointerId)) {
+    const tracked = activePointers.get(event.pointerId);
+    if (!tracked) {
       return;
     }
 
@@ -57,8 +79,7 @@ export function createInput(canvas, { onPointerDown, onPointerUp } = {}) {
     activePointers.delete(event.pointerId);
 
     onPointerUp?.({
-      pointerId: event.pointerId,
-      pointerType: event.pointerType,
+      ...tracked,
       x,
       y,
       time,
@@ -70,6 +91,7 @@ export function createInput(canvas, { onPointerDown, onPointerUp } = {}) {
   }
 
   canvas.addEventListener('pointerdown', handlePointerDown, { passive: false });
+  window.addEventListener('pointermove', handlePointerMove, { passive: false });
   window.addEventListener('pointerup', handlePointerRelease);
   window.addEventListener('pointercancel', handlePointerRelease);
   canvas.addEventListener('contextmenu', preventContextMenu);
@@ -81,6 +103,7 @@ export function createInput(canvas, { onPointerDown, onPointerUp } = {}) {
     },
     destroy() {
       canvas.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerRelease);
       window.removeEventListener('pointercancel', handlePointerRelease);
       canvas.removeEventListener('contextmenu', preventContextMenu);

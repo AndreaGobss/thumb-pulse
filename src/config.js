@@ -57,10 +57,26 @@ export const CONFIG = {
   },
 
   patterns: {
-    // Probabilità di generare un double-tap simultaneo collegato invece di un tap singolo
+    // Probabilità di generare un double-tap simultaneo collegato invece di un target singolo
     doubleTapChance: 0.3,
-    // Evita due double-tap consecutivi troppo ravvicinati nello Slice 1
+    // Probabilità che un target singolo sia uno swipe direzionale invece di un tap base
+    swipeChance: 0.3,
+    // Evita due double-tap consecutivi troppo ravvicinati
     minSinglesBetweenDoubles: 1,
+  },
+
+  // Parametri di riconoscimento e resa visiva per i target swipe direzionali
+  swipe: {
+    // Raggio/distanza minima dello swipe in CSS px per confermare il gesto
+    minDistancePx: 34,
+    // Tolleranza angolare rispetto alla direzione richiesta (±gradi)
+    angleToleranceDeg: 40,
+    // Velocità minima dello swipe (CSS px / secondo) per distinguere uno flick da un trascinamento lento
+    minSpeedPxPerSec: 260,
+    // Margine anticipato (ms) prima di goodWindowMs per agganciare il pollice all'inizio dello flick
+    earlyTouchGraceMs: 100,
+    // Lunghezza della coda/freccia direzionale rispetto al raggio del target
+    tailLengthRatio: 1.05,
   },
 
   scoring: {
@@ -68,6 +84,8 @@ export const CONFIG = {
     goodPoints: 50,
     // Moltiplicatore extra quando entrambi i nodi di un double-tap vengono chiusi in sincronia
     doubleTapBonusMultiplier: 1.5,
+    // Moltiplicatore extra per uno swipe direzionale chiuso correttamente
+    swipeBonusMultiplier: 1.25,
   },
 
   effects: {
@@ -97,6 +115,12 @@ export const CONFIG = {
     armedFill: 'rgba(250, 204, 21, 0.32)',
     armedStroke: '#facc15',
 
+    swipeFill: 'rgba(251, 146, 60, 0.24)',
+    swipeStroke: '#fb923c',
+    swipeTrackingFill: 'rgba(251, 146, 60, 0.42)',
+    swipeTrackingStroke: '#fdba74',
+    swipeTail: 'rgba(251, 146, 60, 0.78)',
+
     approachRing: 'rgba(248, 250, 252, 0.82)',
 
     perfectFeedback: '#34d399',
@@ -117,6 +141,7 @@ export const CONFIG = {
     enabled: true,
     hitDurationMs: 12,
     doubleHitDurationMs: 20,
+    swipeHitDurationMs: 16,
     missDurationMs: 35,
   },
 };

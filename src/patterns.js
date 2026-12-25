@@ -14,9 +14,17 @@ function distance(a, b) {
   return Math.hypot(dx, dy);
 }
 
+// Direzioni cardinali per gli swipe con angolo in radianti nello spazio Canvas 2D (Y verso il basso)
+const SWIPE_DIRECTIONS = [
+  { name: 'right', angleRad: 0 },
+  { name: 'down', angleRad: Math.PI / 2 },
+  { name: 'left', angleRad: Math.PI },
+  { name: 'up', angleRad: -Math.PI / 2 },
+];
+
 /**
- * Generatore iniziale (Slice 1): produce solo tap singoli alternati SX/DX
- * e double-tap simultanei collegati dentro la comfort zone dei due pollici.
+ * Generatore di pattern: produce tap singoli alternati SX/DX,
+ * target swipe direzionali e double-tap simultanei collegati dentro la comfort zone.
  */
 export function createPatternGenerator() {
   let nextTargetId = 1;
@@ -77,7 +85,35 @@ export function createPatternGenerator() {
     return candidate;
   }
 
-  function createTarget({ type, side, pairId, nx, ny, spawnTime }) {
+  /**
+   * Sceglie una direzione di swipe comoda per il pollice evitando di puntare
+   * contro il bordo dello schermo quando il target nasce vicino ai margini.
+   */
+  function pickSwipeDirection(pos) {
+    const { top, bottom, marginX } = CONFIG.comfortZone;
+    const edgeBuffer = 0.08;
+
+    const allowed = SWIPE_DIRECTIONS.filter((dir) => {
+      if (dir.name === 'left' && pos.nx < marginX + edgeBuffer) {
+        return false;
+      }
+      if (dir.name === 'right' && pos.nx > 1 - marginX - edgeBuffer) {
+        return false;
+      }
+      if (dir.name === 'up' && pos.ny < top + edgeBuffer) {
+        return false;
+      }
+      if (dir.name === 'down' && pos.ny > bottom - edgeBuffer) {
+        return false;
+      }
+      return true;
+    });
+
+    const pool = allowed.length > 0 ? allowed : SWIPE_DIRECTIONS;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function createTarget({ type, side, pairId, nx, ny, spawnTime, direction = null, angleRad = 0 }) {
     return {
       id: nextTargetId++,
       type,
@@ -87,10 +123,19 @@ export function createPatternGenerator() {
       ny,
       spawnTime,
       hitTime: spawnTime + CONFIG.timing.approachTimeMs,
-      status: 'active', // 'active' | 'armed'
+      status: 'active', // 'active' | 'armed' (double) | 'tracking' (swipe)
       armedAt: null,
       armedPointerId: null,
       armedGrade: null,
+      // Metadati specifici per i target swipe direzionali
+      direction,
+      angleRad,
+      swipePointerId: null,
+      swipeStartX: 0,
+      swipeStartY: 0,
+      swipeStartTime: null,
+      swipeCurrentX: 0,
+      swipeCurrentY: 0,
     };
   }
 
@@ -133,6 +178,26 @@ export function createPatternGenerator() {
     nextSide = side === 'left' ? 'right' : 'left';
 
     const pos = pickNormalizedPosition(side);
+    const spawnSwipe = Math.random() < CONFIG.patterns.swipeChance;
+
+    if (spawnSwipe) {
+      const dir = pickSwipeDirection(pos);
+      return {
+        targets: [
+          createTarget({
+            type: 'swipe',
+            side,
+            pairId: null,
+            nx: pos.nx,
+            ny: pos.ny,
+            spawnTime: now,
+            direction: dir.name,
+            angleRad: dir.angleRad,
+          }),
+        ],
+        nextSpawnDelayMs: CONFIG.timing.spawnIntervalMs,
+      };
+    }
 
     return {
       targets: [

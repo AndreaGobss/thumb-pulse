@@ -37,6 +37,12 @@ function bootstrap() {
     onPointerDown(pointer) {
       gameLoop.handlePointerDown(pointer);
     },
+    onPointerMove(pointer) {
+      gameLoop.handlePointerMove(pointer);
+    },
+    onPointerUp(pointer) {
+      gameLoop.handlePointerUp(pointer);
+    },
   });
 
   function handleResize() {

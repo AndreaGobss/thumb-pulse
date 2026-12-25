@@ -67,6 +67,19 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     );
   }
 
+  function pushSwipeHitEffects(target, grade, now) {
+    pushHitEffects(target, grade, now);
+    state.effects.push({
+      kind: 'swipeStreak',
+      nx: target.nx,
+      ny: target.ny,
+      angleRad: target.angleRad,
+      color: getGradeColor(grade),
+      createdAt: now,
+      durationMs: CONFIG.effects.hitPulseDurationMs,
+    });
+  }
+
   function pushArmEffect(target, now) {
     state.effects.push({
       kind: 'ring',
@@ -138,12 +151,38 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     vibrate(CONFIG.haptics.missDurationMs);
   }
 
-  function awardPoints(grade, isDouble) {
+  /**
+   * Calcola la minima differenza angolare non orientata tra due angoli in radianti,
+   * normalizzata nell'intervallo [0, PI] per evitare salti al passaggio ±PI.
+   */
+  function angularDifferenceRad(a, b) {
+    let diff = Math.abs(a - b) % (Math.PI * 2);
+    if (diff > Math.PI) {
+      diff = Math.PI * 2 - diff;
+    }
+    return diff;
+  }
+
+  function findTrackingSwipeByPointer(pointerId) {
+    return (
+      state.targets.find(
+        (target) =>
+          target.type === 'swipe' &&
+          target.status === 'tracking' &&
+          target.swipePointerId === pointerId
+      ) || null
+    );
+  }
+
+  function awardPoints(grade, isDouble, isSwipe = false) {
     const basePoints =
       grade === 'perfect' ? CONFIG.scoring.perfectPoints : CONFIG.scoring.goodPoints;
-    const points = isDouble
-      ? Math.round(basePoints * 2 * CONFIG.scoring.doubleTapBonusMultiplier)
-      : basePoints;
+    let points = basePoints;
+    if (isDouble) {
+      points = Math.round(basePoints * 2 * CONFIG.scoring.doubleTapBonusMultiplier);
+    } else if (isSwipe) {
+      points = Math.round(basePoints * CONFIG.scoring.swipeBonusMultiplier);
+    }
 
     state.score += points;
     state.combo += 1;
@@ -191,9 +230,20 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
         continue;
       }
 
-      const grade = evaluateTimingGrade(pointer.time - target.hitTime);
-      if (!grade) {
-        continue;
+      let grade = null;
+      if (target.type === 'swipe') {
+        // Consente di agganciare il pollice leggermente prima per chiudere uno flick rapido a tempo
+        const deltaMs = pointer.time - target.hitTime;
+        const earliestTouchMs = -(CONFIG.timing.goodWindowMs + CONFIG.swipe.earlyTouchGraceMs);
+        if (deltaMs < earliestTouchMs || deltaMs > CONFIG.timing.goodWindowMs) {
+          continue;
+        }
+        grade = evaluateTimingGrade(deltaMs) || 'good';
+      } else {
+        grade = evaluateTimingGrade(pointer.time - target.hitTime);
+        if (!grade) {
+          continue;
+        }
       }
 
       if (!bestCandidate || target.hitTime < bestCandidate.hitTime) {
@@ -203,6 +253,18 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     }
 
     if (!bestCandidate) {
+      return;
+    }
+
+    // Caso 0: swipe direzionale — aggancia questo pointerId in modo indipendente dall'altro pollice
+    if (bestCandidate.type === 'swipe') {
+      bestCandidate.status = 'tracking';
+      bestCandidate.swipePointerId = pointer.pointerId;
+      bestCandidate.swipeStartX = pointer.x;
+      bestCandidate.swipeStartY = pointer.y;
+      bestCandidate.swipeStartTime = pointer.time;
+      bestCandidate.swipeCurrentX = pointer.x;
+      bestCandidate.swipeCurrentY = pointer.y;
       return;
     }
 
@@ -262,6 +324,85 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
   }
 
   /**
+   * Valuta lo swipe associato a uno specifico pointerId (sia su pointermove che su pointerup,
+   * così anche gli flick ultra-rapidi con pochi campioni vengono sempre riconosciuti).
+   */
+  function evaluateSwipeGesture(target, pointer, isRelease) {
+    target.swipeCurrentX = pointer.x;
+    target.swipeCurrentY = pointer.y;
+
+    const dx = pointer.x - target.swipeStartX;
+    const dy = pointer.y - target.swipeStartY;
+    const distancePx = Math.hypot(dx, dy);
+
+    if (distancePx < CONFIG.swipe.minDistancePx) {
+      if (isRelease) {
+        // Rilascio troppo corto: libera il target se c'è ancora finestra utile
+        target.status = 'active';
+        target.swipePointerId = null;
+        target.swipeStartTime = null;
+      }
+      return;
+    }
+
+    const elapsedMs = Math.max(1, pointer.time - target.swipeStartTime);
+    const speedPxPerSec = (distancePx / elapsedMs) * 1000;
+    const gestureAngle = Math.atan2(dy, dx);
+    const angleDiff = angularDifferenceRad(gestureAngle, target.angleRad);
+    const maxAngleRad = (CONFIG.swipe.angleToleranceDeg * Math.PI) / 180;
+
+    if (angleDiff > maxAngleRad) {
+      registerMiss([target], pointer.time);
+      return;
+    }
+
+    if (speedPxPerSec < CONFIG.swipe.minSpeedPxPerSec) {
+      if (isRelease) {
+        registerMiss([target], pointer.time);
+      }
+      return;
+    }
+
+    // Usa il timing migliore tra inizio e chiusura dello flick per premiare gesti rapidi sul beat
+    const deltaStart = target.swipeStartTime - target.hitTime;
+    const deltaNow = pointer.time - target.hitTime;
+    const bestDelta = Math.abs(deltaNow) <= Math.abs(deltaStart) ? deltaNow : deltaStart;
+    const grade = evaluateTimingGrade(bestDelta) || 'good';
+
+    removeTargetsByIds(new Set([target.id]));
+    awardPoints(grade, false, true);
+    pushSwipeHitEffects(target, grade, pointer.time);
+    audio.playHit(grade, false);
+    vibrate(CONFIG.haptics.swipeHitDurationMs);
+  }
+
+  function handlePointerMove(pointer) {
+    if (!running) {
+      return;
+    }
+
+    const target = findTrackingSwipeByPointer(pointer.pointerId);
+    if (!target) {
+      return;
+    }
+
+    evaluateSwipeGesture(target, pointer, false);
+  }
+
+  function handlePointerUp(pointer) {
+    if (!running) {
+      return;
+    }
+
+    const target = findTrackingSwipeByPointer(pointer.pointerId);
+    if (!target) {
+      return;
+    }
+
+    evaluateSwipeGesture(target, pointer, true);
+  }
+
+  /**
    * Se il frame subisce una pausa lunga (cambio tab, notifica), clampa dt e
    * sposta in avanti i timestamp attivi dello scarto soppresso: in questo modo
    * performance.now() resta l'unico clock coerente con input.js senza causare miss ingiusti.
@@ -274,6 +415,9 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       target.hitTime += skippedMs;
       if (target.armedAt !== null) {
         target.armedAt += skippedMs;
+      }
+      if (target.swipeStartTime !== null) {
+        target.swipeStartTime += skippedMs;
       }
     }
 
@@ -304,7 +448,8 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
         now - target.armedAt > CONFIG.timing.doubleTapToleranceMs;
 
       const timingExpired =
-        target.status === 'active' && now > target.hitTime + CONFIG.timing.missWindowMs;
+        (target.status === 'active' || target.status === 'tracking') &&
+        now > target.hitTime + CONFIG.timing.missWindowMs;
 
       if (!armExpired && !timingExpired) {
         continue;
@@ -375,6 +520,8 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     start,
     stop,
     handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
     getState() {
       return state;
     },

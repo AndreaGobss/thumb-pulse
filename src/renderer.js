@@ -132,6 +132,18 @@ export function createRenderer(canvas) {
         stroke: CONFIG.colors.armedStroke,
       };
     }
+    if (target.type === 'swipe') {
+      if (target.status === 'tracking') {
+        return {
+          fill: CONFIG.colors.swipeTrackingFill,
+          stroke: CONFIG.colors.swipeTrackingStroke,
+        };
+      }
+      return {
+        fill: CONFIG.colors.swipeFill,
+        stroke: CONFIG.colors.swipeStroke,
+      };
+    }
     if (target.type === 'double') {
       return {
         fill: CONFIG.colors.doubleFill,
@@ -148,6 +160,76 @@ export function createRenderer(canvas) {
       fill: CONFIG.colors.rightFill,
       stroke: CONFIG.colors.rightStroke,
     };
+  }
+
+  /**
+   * Disegna la coda corta e la freccia direzionale orientate lungo target.angleRad
+   * (ruotando il contesto locale attorno al centro del target).
+   */
+  function drawSwipeIndicator(x, y, target, radius, palette) {
+    const tailLen = radius * CONFIG.swipe.tailLengthRatio;
+    const tipX = radius + tailLen;
+    const headSize = Math.max(8, radius * 0.24);
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(target.angleRad);
+
+    // Coda direzionale esterna con sfumatura verso la punta
+    const tailGrad = ctx.createLinearGradient(radius * 0.7, 0, tipX, 0);
+    tailGrad.addColorStop(0, CONFIG.colors.swipeTail);
+    tailGrad.addColorStop(1, palette.stroke);
+
+    ctx.strokeStyle = tailGrad;
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(radius * 0.85, 0);
+    ctx.lineTo(tipX, 0);
+    ctx.stroke();
+
+    // Punta a chevron all'estremità della coda
+    ctx.strokeStyle = palette.stroke;
+    ctx.lineWidth = 3.2;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(tipX - headSize, -headSize * 0.72);
+    ctx.lineTo(tipX, 0);
+    ctx.lineTo(tipX - headSize, headSize * 0.72);
+    ctx.stroke();
+
+    // Freccia interna pulita al centro del cerchio per lettura immediata
+    const innerSize = radius * 0.34;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-innerSize * 0.65, 0);
+    ctx.lineTo(innerSize * 0.65, 0);
+    ctx.moveTo(innerSize * 0.05, -innerSize * 0.6);
+    ctx.lineTo(innerSize * 0.65, 0);
+    ctx.lineTo(innerSize * 0.05, innerSize * 0.6);
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Traccia live minima mentre il pollice sta eseguendo lo swipe
+    if (target.status === 'tracking') {
+      const dx = target.swipeCurrentX - target.swipeStartX;
+      const dy = target.swipeCurrentY - target.swipeStartY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 2) {
+        const clampedDist = Math.min(dist, CONFIG.swipe.minDistancePx);
+        const scale = clampedDist / dist;
+        ctx.save();
+        ctx.strokeStyle = palette.stroke;
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + dx * scale, y + dy * scale);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   }
 
   function drawTarget(target, now, radius) {
@@ -193,11 +275,15 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = palette.stroke;
     ctx.stroke();
 
-    // 3. Punto centrale per guidare l'occhio
-    ctx.beginPath();
-    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = palette.stroke;
-    ctx.fill();
+    // 3. Indicatore centrale: freccia/coda per swipe, punto centrale per tap/double
+    if (target.type === 'swipe') {
+      drawSwipeIndicator(x, y, target, radius, palette);
+    } else {
+      ctx.beginPath();
+      ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = palette.stroke;
+      ctx.fill();
+    }
 
     ctx.restore();
   }
@@ -239,6 +325,24 @@ export function createRenderer(canvas) {
         ctx.moveTo(fx.nx1 * width, fx.ny1 * height);
         ctx.lineTo(fx.nx2 * width, fx.ny2 * height);
         ctx.stroke();
+      } else if (fx.kind === 'swipeStreak') {
+        const x = fx.nx * width;
+        const y = fx.ny * height;
+        const travel = radius * (0.8 + 1.8 * t);
+        const length = radius * (0.9 * fade + 0.3);
+
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.translate(x, y);
+        ctx.rotate(fx.angleRad);
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = Math.max(2, 6 * fade);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(travel - length, 0);
+        ctx.lineTo(travel, 0);
+        ctx.stroke();
+        ctx.restore();
       } else if (fx.kind === 'label') {
         const x = fx.nx * width;
         const y = fx.ny * height - CONFIG.effects.judgmentRisePx * t;
