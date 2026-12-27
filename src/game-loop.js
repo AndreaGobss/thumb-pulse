@@ -1,30 +1,103 @@
-import { CONFIG } from './config.js';
+import { CONFIG, MODES } from './config.js';
 
 /**
- * Game loop principale con requestAnimationFrame, clamping di dt
- * e clock unico basato su performance.now() per timing e armedAt.
+ * Game loop principale con macchina a stati (menu | playing | paused | gameover),
+ * clock virtuale basato su offset per congelare il tempo in pausa senza sfasamenti al Resume
+ * e clamping di dt per proteggere da lag spike.
  */
-export function createGameLoop({ renderer, patternGenerator, audio }) {
+export function createGameLoop({
+  renderer,
+  patternGenerator,
+  audio,
+  initialModeId = CONFIG.storage.defaultMode,
+  initialHapticsEnabled = CONFIG.haptics.enabled,
+  onPhaseChange,
+  onGameOver,
+  onZenSessionEnd,
+}) {
+  const initialMode = Object.prototype.hasOwnProperty.call(MODES, initialModeId)
+    ? initialModeId
+    : CONFIG.storage.defaultMode;
+
   const state = {
+    phase: 'menu', // 'menu' | 'playing' | 'paused' | 'gameover'
+    modeId: initialMode,
     score: 0,
     combo: 0,
     maxCombo: 0,
+    health: null,
+    maxHealth: null,
+    wave: 1,
+    wavePhase: 'steady',
     targets: [],
     effects: [],
     // Screen shake in corso ({ startedAt, durationMs, intensityPx }) o null
     shake: null,
-    // Timestamp (performance.now) dell'ultimo colpo riuscito, usato dal pulse del glow di combo
+    // Timestamp (in gameTimeMs) dell'ultimo colpo riuscito / danno subito
     lastComboAt: null,
+    lastDamageAt: null,
+    // Stato del micro-countdown al Resume (mentre il tempo di gioco resta congelato)
+    resuming: false,
+    resumeStep: 0,
   };
 
+  let hapticsEnabled = Boolean(initialHapticsEnabled);
   let rafId = null;
-  let running = false;
-  let lastFrameTime = 0;
+
+  /**
+   * Clock di gioco virtuale (gameTimeMs = performance.now() - clockOffsetMs):
+   * - parte da 0 all'inizio di ogni partita;
+   * - i lag spike clampati sommano lo scarto a clockOffsetMs;
+   * - in pausa il tempo è congelato a frozenGameTime e al Resume sommiamo l'intera durata
+   *   della pausa (incluso l'eventuale countdown) a clockOffsetMs.
+   * In questo modo input.js resta invariato (timbra con performance.now()) e ogni evento
+   * viene convertito con toGameTime(pointer.time) senza mai mutare i timestamp dei target attivi.
+   */
+  let clockOffsetMs = 0;
+  let lastFrameWallMs = 0;
+  let pauseStartedWallMs = null;
+  let frozenGameTime = 0;
+  let countdownStartedWallMs = 0;
   let nextSpawnTime = 0;
+
+  function getMode() {
+    return MODES[state.modeId] || MODES.zen;
+  }
+
+  function toGameTime(wallMs) {
+    return Math.max(0, wallMs - clockOffsetMs);
+  }
+
+  function cancelRaf() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function getSnapshot() {
+    return {
+      phase: state.phase,
+      modeId: state.modeId,
+      score: state.score,
+      combo: state.combo,
+      maxCombo: state.maxCombo,
+      health: state.health,
+      maxHealth: state.maxHealth,
+      wave: state.wave,
+      wavePhase: state.wavePhase,
+      resuming: state.resuming,
+      resumeStep: state.resumeStep,
+    };
+  }
+
+  function emitPhaseChange() {
+    onPhaseChange?.(getSnapshot());
+  }
 
   function vibrate(durationMs) {
     // Feature-check: iOS Safari non espone navigator.vibrate
-    if (!CONFIG.haptics.enabled || !navigator.vibrate) {
+    if (!hapticsEnabled || !navigator.vibrate) {
       return;
     }
     navigator.vibrate(durationMs);
@@ -186,17 +259,15 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
 
   function pushMissEffects(targetsToMiss, now) {
     for (const target of targetsToMiss) {
-      state.effects.push(
-        {
-          kind: 'ring',
-          nx: target.nx,
-          ny: target.ny,
-          color: CONFIG.colors.missFeedback,
-          expandScale: 0.4,
-          createdAt: now,
-          durationMs: CONFIG.effects.missFadeDurationMs,
-        },
-      );
+      state.effects.push({
+        kind: 'ring',
+        nx: target.nx,
+        ny: target.ny,
+        color: CONFIG.colors.missFeedback,
+        expandScale: 0.4,
+        createdAt: now,
+        durationMs: CONFIG.effects.missFadeDurationMs,
+      });
 
       if (CONFIG.juice.floatingText.showMiss) {
         pushJudgmentLabel(target.nx, target.ny, 'MISS', CONFIG.colors.missFeedback, now);
@@ -206,6 +277,16 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
 
   function removeTargetsByIds(idsToRemove) {
     state.targets = state.targets.filter((target) => !idsToRemove.has(target.id));
+  }
+
+  function releaseTrackingSwipes() {
+    for (const target of state.targets) {
+      if (target.type === 'swipe' && target.status === 'tracking') {
+        target.status = 'active';
+        target.swipePointerId = null;
+        target.swipeStartTime = null;
+      }
+    }
   }
 
   function findPartner(target) {
@@ -219,22 +300,88 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
   }
 
   function evaluateTimingGrade(deltaMs) {
+    const timing = getMode().timing;
     const absDelta = Math.abs(deltaMs);
-    if (absDelta <= CONFIG.timing.perfectWindowMs) {
+    if (absDelta <= timing.perfectWindowMs) {
       return 'perfect';
     }
-    if (absDelta <= CONFIG.timing.goodWindowMs) {
+    if (absDelta <= timing.goodWindowMs) {
       return 'good';
     }
     return null;
   }
 
+  function computeMissDamage(targetsToFail, healthCfg) {
+    const countedPairs = new Set();
+    let totalDamage = 0;
+
+    for (const target of targetsToFail) {
+      if (target.pairId !== null) {
+        if (countedPairs.has(target.pairId)) {
+          continue;
+        }
+        countedPairs.add(target.pairId);
+        totalDamage += healthCfg.doubleMissDamage;
+      } else {
+        totalDamage += healthCfg.missDamage;
+      }
+    }
+
+    return totalDamage;
+  }
+
+  function triggerGameOver(gameNow) {
+    cancelRaf();
+    releaseTrackingSwipes();
+    frozenGameTime = gameNow;
+    pauseStartedWallMs = null;
+    state.phase = 'gameover';
+    state.resuming = false;
+    state.resumeStep = 0;
+
+    audio.playGameOver();
+    vibrate(CONFIG.haptics.gameOverDurationMs);
+
+    renderer.render(state, frozenGameTime, 0);
+    onGameOver?.({
+      modeId: state.modeId,
+      score: state.score,
+      maxCombo: state.maxCombo,
+      wave: state.wave,
+    });
+    emitPhaseChange();
+  }
+
   function registerMiss(targetsToFail, now) {
+    const mode = getMode();
     const ids = new Set(targetsToFail.map((target) => target.id));
     removeTargetsByIds(ids);
-    state.combo = 0;
+
+    // Gestione combo differenziata: riduzione dolce in Zen, azzeramento in Arcade
+    if (mode.combo.missMode === 'soft') {
+      if (state.combo > 0) {
+        const kept = Math.floor(state.combo * mode.combo.keepRatio);
+        state.combo = Math.max(0, Math.min(kept, state.combo - mode.combo.minLoss));
+      }
+    } else {
+      state.combo = 0;
+    }
+
     pushMissEffects(targetsToFail, now);
-    audio.playMiss();
+
+    // Gestione energia/HP in Arcade
+    if (mode.hasGameOver && mode.health && state.health !== null) {
+      const damage = computeMissDamage(targetsToFail, mode.health);
+      state.health = Math.max(0, state.health - damage);
+      state.lastDamageAt = now;
+
+      if (state.health <= 0) {
+        triggerGameOver(now);
+        return;
+      }
+    }
+
+    audio.playMiss(state.combo);
     vibrate(CONFIG.haptics.missDurationMs);
   }
 
@@ -261,7 +408,7 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     );
   }
 
-  function awardPoints(grade, isDouble, isSwipe = false) {
+  function awardPoints(grade, isDouble, isSwipe, eventTime) {
     const basePoints =
       grade === 'perfect' ? CONFIG.scoring.perfectPoints : CONFIG.scoring.goodPoints;
     let points = basePoints;
@@ -273,9 +420,21 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
 
     state.score += points;
     state.combo += 1;
-    state.lastComboAt = performance.now();
+    state.lastComboAt = eventTime;
     if (state.combo > state.maxCombo) {
       state.maxCombo = state.combo;
+    }
+
+    // Recupero graduale energia in Arcade sui colpi puliti
+    const healthCfg = getMode().health;
+    if (healthCfg && state.health !== null) {
+      let heal = grade === 'perfect' ? healthCfg.perfectHeal : healthCfg.goodHeal;
+      if (isDouble) {
+        heal *= healthCfg.doubleHealBonus;
+      } else if (isSwipe) {
+        heal *= healthCfg.swipeHealBonus;
+      }
+      state.health = Math.min(healthCfg.max, state.health + heal);
     }
   }
 
@@ -286,10 +445,12 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
   function handlePointerDown(pointer) {
     audio.unlock();
 
-    if (!running) {
+    if (state.phase !== 'playing') {
       return;
     }
 
+    const eventTime = toGameTime(pointer.time);
+    const timing = getMode().timing;
     const { width, height, targetRadius } = renderer.getMetrics();
     const hitRadius = targetRadius + CONFIG.target.hitSlopPx;
     const hitRadiusSq = hitRadius * hitRadius;
@@ -321,14 +482,14 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       let grade = null;
       if (target.type === 'swipe') {
         // Consente di agganciare il pollice leggermente prima per chiudere uno flick rapido a tempo
-        const deltaMs = pointer.time - target.hitTime;
-        const earliestTouchMs = -(CONFIG.timing.goodWindowMs + CONFIG.swipe.earlyTouchGraceMs);
-        if (deltaMs < earliestTouchMs || deltaMs > CONFIG.timing.goodWindowMs) {
+        const deltaMs = eventTime - target.hitTime;
+        const earliestTouchMs = -(timing.goodWindowMs + CONFIG.swipe.earlyTouchGraceMs);
+        if (deltaMs < earliestTouchMs || deltaMs > timing.goodWindowMs) {
           continue;
         }
         grade = evaluateTimingGrade(deltaMs) || 'good';
       } else {
-        grade = evaluateTimingGrade(pointer.time - target.hitTime);
+        grade = evaluateTimingGrade(eventTime - target.hitTime);
         if (!grade) {
           continue;
         }
@@ -350,7 +511,7 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       bestCandidate.swipePointerId = pointer.pointerId;
       bestCandidate.swipeStartX = pointer.x;
       bestCandidate.swipeStartY = pointer.y;
-      bestCandidate.swipeStartTime = pointer.time;
+      bestCandidate.swipeStartTime = eventTime;
       bestCandidate.swipeCurrentX = pointer.x;
       bestCandidate.swipeCurrentY = pointer.y;
       return;
@@ -359,8 +520,8 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     // Caso 1: tap singolo
     if (bestCandidate.type === 'tap') {
       removeTargetsByIds(new Set([bestCandidate.id]));
-      awardPoints(bestGrade, false);
-      pushHitEffects(bestCandidate, bestGrade, pointer.time);
+      awardPoints(bestGrade, false, false, eventTime);
+      pushHitEffects(bestCandidate, bestGrade, eventTime);
       audio.playHit({ kind: 'tap', grade: bestGrade, combo: state.combo });
       vibrate(CONFIG.haptics.hitDurationMs);
       return;
@@ -372,18 +533,18 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     if (!partner || partner.status !== 'armed') {
       // Primo pollice della coppia: arma il nodo e apre la finestra di tolleranza
       bestCandidate.status = 'armed';
-      bestCandidate.armedAt = pointer.time;
+      bestCandidate.armedAt = eventTime;
       bestCandidate.armedPointerId = pointer.pointerId;
       bestCandidate.armedGrade = bestGrade;
-      pushArmEffect(bestCandidate, pointer.time);
-      audio.playArm(state.combo);
+      pushArmEffect(bestCandidate, eventTime);
+      audio.playArm();
       return;
     }
 
     // Secondo pollice della coppia: verifica sincronia entro doubleTapToleranceMs
-    const syncDeltaMs = Math.abs(pointer.time - partner.armedAt);
-    if (syncDeltaMs > CONFIG.timing.doubleTapToleranceMs) {
-      registerMiss([partner, bestCandidate], pointer.time);
+    const syncDeltaMs = Math.abs(eventTime - partner.armedAt);
+    if (syncDeltaMs > timing.doubleTapToleranceMs) {
+      registerMiss([partner, bestCandidate], eventTime);
       return;
     }
 
@@ -392,20 +553,20 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       partner.armedGrade === 'perfect' && bestGrade === 'perfect' ? 'perfect' : 'good';
 
     removeTargetsByIds(new Set([partner.id, bestCandidate.id]));
-    awardPoints(combinedGrade, true);
+    awardPoints(combinedGrade, true, false, eventTime);
 
     // Un solo testo, centrato tra i due nodi; ring/pop/particelle su entrambi
-    pushHitEffects(partner, combinedGrade, pointer.time, { withLabel: false });
-    pushHitEffects(bestCandidate, combinedGrade, pointer.time, { withLabel: false });
+    pushHitEffects(partner, combinedGrade, eventTime, { withLabel: false });
+    pushHitEffects(bestCandidate, combinedGrade, eventTime, { withLabel: false });
     pushJudgmentLabel(
       (partner.nx + bestCandidate.nx) / 2,
       (partner.ny + bestCandidate.ny) / 2,
       combinedGrade === 'perfect' ? 'PERFECT' : 'GOOD',
       getGradeColor(combinedGrade),
-      pointer.time
+      eventTime
     );
     if (CONFIG.juice.shake.onDouble) {
-      triggerShake(pointer.time);
+      triggerShake(eventTime);
     }
     state.effects.push({
       kind: 'linkFlash',
@@ -414,7 +575,7 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       nx2: bestCandidate.nx,
       ny2: bestCandidate.ny,
       color: getGradeColor(combinedGrade),
-      createdAt: pointer.time,
+      createdAt: eventTime,
       durationMs: CONFIG.effects.hitPulseDurationMs,
     });
 
@@ -427,6 +588,7 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
    * così anche gli flick ultra-rapidi con pochi campioni vengono sempre riconosciuti).
    */
   function evaluateSwipeGesture(target, pointer, isRelease) {
+    const eventTime = toGameTime(pointer.time);
     target.swipeCurrentX = pointer.x;
     target.swipeCurrentY = pointer.y;
 
@@ -444,42 +606,42 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       return;
     }
 
-    const elapsedMs = Math.max(1, pointer.time - target.swipeStartTime);
+    const elapsedMs = Math.max(1, eventTime - target.swipeStartTime);
     const speedPxPerSec = (distancePx / elapsedMs) * 1000;
     const gestureAngle = Math.atan2(dy, dx);
     const angleDiff = angularDifferenceRad(gestureAngle, target.angleRad);
     const maxAngleRad = (CONFIG.swipe.angleToleranceDeg * Math.PI) / 180;
 
     if (angleDiff > maxAngleRad) {
-      registerMiss([target], pointer.time);
+      registerMiss([target], eventTime);
       return;
     }
 
     if (speedPxPerSec < CONFIG.swipe.minSpeedPxPerSec) {
       if (isRelease) {
-        registerMiss([target], pointer.time);
+        registerMiss([target], eventTime);
       }
       return;
     }
 
     // Usa il timing migliore tra inizio e chiusura dello flick per premiare gesti rapidi sul beat
     const deltaStart = target.swipeStartTime - target.hitTime;
-    const deltaNow = pointer.time - target.hitTime;
+    const deltaNow = eventTime - target.hitTime;
     const bestDelta = Math.abs(deltaNow) <= Math.abs(deltaStart) ? deltaNow : deltaStart;
     const grade = evaluateTimingGrade(bestDelta) || 'good';
 
     removeTargetsByIds(new Set([target.id]));
-    awardPoints(grade, false, true);
-    pushSwipeHitEffects(target, grade, pointer.time, gestureAngle);
+    awardPoints(grade, false, true, eventTime);
+    pushSwipeHitEffects(target, grade, eventTime, gestureAngle);
     if (CONFIG.juice.shake.onSwipe) {
-      triggerShake(pointer.time);
+      triggerShake(eventTime);
     }
     audio.playHit({ kind: 'swipe', grade, combo: state.combo });
     vibrate(CONFIG.haptics.swipeHitDurationMs);
   }
 
   function handlePointerMove(pointer) {
-    if (!running) {
+    if (state.phase !== 'playing') {
       return;
     }
 
@@ -492,7 +654,7 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
   }
 
   function handlePointerUp(pointer) {
-    if (!running) {
+    if (state.phase !== 'playing') {
       return;
     }
 
@@ -504,43 +666,21 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     evaluateSwipeGesture(target, pointer, true);
   }
 
-  /**
-   * Se il frame subisce una pausa lunga (cambio tab, notifica), clampa dt e
-   * sposta in avanti i timestamp attivi dello scarto soppresso: in questo modo
-   * performance.now() resta l'unico clock coerente con input.js senza causare miss ingiusti.
-   */
-  function compensateClampedPause(skippedMs) {
-    nextSpawnTime += skippedMs;
+  function update(gameNow) {
+    const timing = getMode().timing;
 
-    for (const target of state.targets) {
-      target.spawnTime += skippedMs;
-      target.hitTime += skippedMs;
-      if (target.armedAt !== null) {
-        target.armedAt += skippedMs;
-      }
-      if (target.swipeStartTime !== null) {
-        target.swipeStartTime += skippedMs;
-      }
-    }
+    // Aggiorna sempre onda corrente (anche tra uno spawn e il successivo)
+    const waveSnap = patternGenerator.getWaveSnapshot(gameNow);
+    state.wave = waveSnap.wave;
+    state.wavePhase = waveSnap.wavePhase;
 
-    for (const fx of state.effects) {
-      fx.createdAt += skippedMs;
-    }
-
-    if (state.shake) {
-      state.shake.startedAt += skippedMs;
-    }
-    if (state.lastComboAt !== null) {
-      state.lastComboAt += skippedMs;
-    }
-  }
-
-  function update(now) {
     // 1. Spawn nuovi pattern
-    if (now >= nextSpawnTime) {
-      const generated = patternGenerator.next(now);
+    if (gameNow >= nextSpawnTime) {
+      const generated = patternGenerator.next(gameNow);
       state.targets.push(...generated.targets);
-      nextSpawnTime = now + generated.nextSpawnDelayMs;
+      state.wave = generated.wave;
+      state.wavePhase = generated.wavePhase;
+      nextSpawnTime = gameNow + generated.nextSpawnDelayMs;
     }
 
     // 2. Controlla scadenza finestre double-tap (armed) e miss temporali
@@ -553,12 +693,11 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
       }
 
       const armExpired =
-        target.status === 'armed' &&
-        now - target.armedAt > CONFIG.timing.doubleTapToleranceMs;
+        target.status === 'armed' && gameNow - target.armedAt > timing.doubleTapToleranceMs;
 
       const timingExpired =
         (target.status === 'active' || target.status === 'tracking') &&
-        now > target.hitTime + CONFIG.timing.missWindowMs;
+        gameNow > target.hitTime + timing.missWindowMs;
 
       if (!armExpired && !timingExpired) {
         continue;
@@ -577,66 +716,264 @@ export function createGameLoop({ renderer, patternGenerator, audio }) {
     }
 
     if (targetsToMiss.length > 0) {
-      registerMiss(targetsToMiss, now);
+      registerMiss(targetsToMiss, gameNow);
+      if (state.phase !== 'playing') {
+        return;
+      }
     }
 
     // 3. Rimozione effetti visivi terminati
-    state.effects = state.effects.filter((fx) => now - fx.createdAt < fx.durationMs);
+    state.effects = state.effects.filter((fx) => gameNow - fx.createdAt < fx.durationMs);
 
-    if (state.shake && now - state.shake.startedAt >= state.shake.durationMs) {
+    if (state.shake && gameNow - state.shake.startedAt >= state.shake.durationMs) {
       state.shake = null;
     }
   }
 
   function tick() {
-    if (!running) {
+    if (state.phase !== 'playing') {
       return;
     }
 
-    const now = performance.now();
-    const rawDtSeconds = (now - lastFrameTime) / 1000;
+    const wallNow = performance.now();
+    const rawDtSeconds = (wallNow - lastFrameWallMs) / 1000;
     const clampedDtSeconds = Math.min(Math.max(rawDtSeconds, 0), CONFIG.loop.maxDtSeconds);
-    lastFrameTime = now;
+    lastFrameWallMs = wallNow;
 
+    // Se il frame ha subito una pausa lunga, sposta l'offset del clock dello scarto soppresso
     if (rawDtSeconds > CONFIG.loop.maxDtSeconds) {
       const skippedMs = (rawDtSeconds - clampedDtSeconds) * 1000;
-      compensateClampedPause(skippedMs);
+      clockOffsetMs += skippedMs;
     }
 
-    update(now);
-    renderer.render(state, now);
+    const gameNow = toGameTime(wallNow);
+    update(gameNow);
 
-    rafId = requestAnimationFrame(tick);
-  }
-
-  function start() {
-    if (running) {
+    if (state.phase !== 'playing') {
       return;
     }
 
-    running = true;
-    const now = performance.now();
-    lastFrameTime = now;
-    nextSpawnTime = now + CONFIG.timing.initialDelayMs;
+    renderer.render(state, gameNow, clampedDtSeconds);
     rafId = requestAnimationFrame(tick);
   }
 
-  function stop() {
-    running = false;
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
+  function completeResume(wallNow) {
+    cancelRaf();
+
+    // Compensa l'intero intervallo trascorso tra pausa e fine countdown: gameNow riparte esatto
+    if (pauseStartedWallMs !== null) {
+      clockOffsetMs += wallNow - pauseStartedWallMs;
+      pauseStartedWallMs = null;
     }
+
+    lastFrameWallMs = wallNow;
+    state.resuming = false;
+    state.resumeStep = 0;
+    state.phase = 'playing';
+    audio.resume();
+    emitPhaseChange();
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function tickCountdown() {
+    if (state.phase !== 'paused' || !state.resuming) {
+      return;
+    }
+
+    const wallNow = performance.now();
+    const elapsed = wallNow - countdownStartedWallMs;
+    const totalMs = CONFIG.loop.resumeCountdownMs;
+    const steps = Math.max(1, CONFIG.loop.resumeCountdownSteps || 3);
+
+    if (elapsed >= totalMs) {
+      completeResume(wallNow);
+      return;
+    }
+
+    const remainingRatio = (totalMs - elapsed) / totalMs;
+    const nextStep = Math.min(steps, Math.max(1, Math.ceil(remainingRatio * steps)));
+
+    if (nextStep !== state.resumeStep) {
+      state.resumeStep = nextStep;
+      audio.playUiTick(nextStep === 1);
+      emitPhaseChange();
+    }
+
+    rafId = requestAnimationFrame(tickCountdown);
+  }
+
+  // ---------- transizioni della macchina a stati ----------
+
+  function startGame(nextModeId = state.modeId) {
+    if (state.modeId === 'zen' && state.phase !== 'menu' && state.maxCombo > 0) {
+      onZenSessionEnd?.({ maxCombo: state.maxCombo });
+    }
+
+    cancelRaf();
+
+    const resolvedModeId = Object.prototype.hasOwnProperty.call(MODES, nextModeId)
+      ? nextModeId
+      : CONFIG.storage.defaultMode;
+    const mode = MODES[resolvedModeId];
+
+    state.phase = 'playing';
+    state.modeId = resolvedModeId;
+    state.score = 0;
+    state.combo = 0;
+    state.maxCombo = 0;
+    state.health = mode.health ? mode.health.start : null;
+    state.maxHealth = mode.health ? mode.health.max : null;
+    state.wave = 1;
+    state.wavePhase = mode.waves?.enabled ? 'buildup' : 'steady';
+    state.targets = [];
+    state.effects = [];
+    state.shake = null;
+    state.lastComboAt = null;
+    state.lastDamageAt = null;
+    state.resuming = false;
+    state.resumeStep = 0;
+
+    patternGenerator.reset(resolvedModeId);
+    renderer.resetVisuals();
+    audio.resetTier();
+    audio.resume();
+
+    const wallNow = performance.now();
+    clockOffsetMs = wallNow;
+    lastFrameWallMs = wallNow;
+    pauseStartedWallMs = null;
+    frozenGameTime = 0;
+    nextSpawnTime = mode.timing.initialDelayMs;
+
+    renderer.render(state, 0, 0);
+    emitPhaseChange();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function pause() {
+    // Se il giocatore era nel micro-countdown al Resume, lo interrompiamo restando congelati in pausa
+    if (state.phase === 'paused' && state.resuming) {
+      cancelRaf();
+      state.resuming = false;
+      state.resumeStep = 0;
+      audio.suspend();
+      renderer.render(state, frozenGameTime, 0);
+      emitPhaseChange();
+      return;
+    }
+
+    if (state.phase !== 'playing') {
+      return;
+    }
+
+    cancelRaf();
+    const wallNow = performance.now();
+    pauseStartedWallMs = wallNow;
+    frozenGameTime = toGameTime(wallNow);
+
+    releaseTrackingSwipes();
+    state.phase = 'paused';
+    state.resuming = false;
+    state.resumeStep = 0;
+
+    audio.suspend();
+    renderer.render(state, frozenGameTime, 0);
+    emitPhaseChange();
+  }
+
+  function resume() {
+    if (state.phase !== 'paused' || state.resuming) {
+      return;
+    }
+
+    const countdownMs = Math.max(0, Number(CONFIG.loop.resumeCountdownMs) || 0);
+    const steps = Math.max(1, Number(CONFIG.loop.resumeCountdownSteps) || 3);
+
+    if (countdownMs <= 0) {
+      completeResume(performance.now());
+      return;
+    }
+
+    audio.resume();
+    state.resuming = true;
+    state.resumeStep = steps;
+    countdownStartedWallMs = performance.now();
+    emitPhaseChange();
+    audio.playUiTick(false);
+
+    rafId = requestAnimationFrame(tickCountdown);
+  }
+
+  function restart() {
+    startGame(state.modeId);
+  }
+
+  function returnToMenu() {
+    if (state.modeId === 'zen' && state.phase !== 'menu' && state.maxCombo > 0) {
+      onZenSessionEnd?.({ maxCombo: state.maxCombo });
+    }
+
+    cancelRaf();
+    releaseTrackingSwipes();
+
+    state.phase = 'menu';
+    state.score = 0;
+    state.combo = 0;
+    state.maxCombo = 0;
+    state.health = null;
+    state.maxHealth = null;
+    state.wave = 1;
+    state.wavePhase = 'steady';
+    state.targets = [];
+    state.effects = [];
+    state.shake = null;
+    state.lastComboAt = null;
+    state.lastDamageAt = null;
+    state.resuming = false;
+    state.resumeStep = 0;
+    pauseStartedWallMs = null;
+    frozenGameTime = 0;
+
+    audio.resetTier();
+    audio.resume();
+    renderer.resetVisuals();
+    renderer.render(state, 0, 0);
+    emitPhaseChange();
+  }
+
+  function setMode(nextModeId) {
+    if (!Object.prototype.hasOwnProperty.call(MODES, nextModeId)) {
+      return;
+    }
+    state.modeId = nextModeId;
+  }
+
+  function setHapticsEnabled(value) {
+    hapticsEnabled = Boolean(value);
+  }
+
+  /** Ridisegna il frame corrente (utile su resize in menu, pausa o game over). */
+  function renderCurrentFrame() {
+    const now = state.phase === 'playing' ? toGameTime(performance.now()) : frozenGameTime;
+    renderer.render(state, now, 0);
   }
 
   return {
-    start,
-    stop,
+    startGame,
+    pause,
+    resume,
+    restart,
+    returnToMenu,
+    setMode,
+    setHapticsEnabled,
+    renderCurrentFrame,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
     getState() {
       return state;
     },
+    getSnapshot,
   };
 }

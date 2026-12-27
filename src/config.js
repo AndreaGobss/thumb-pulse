@@ -1,19 +1,138 @@
 /**
  * Unica fonte di verità per tutti i parametri di ThumbPulse:
- * rendering, comfort zone, dimensioni, timing, scoring, audio e vibrazione.
+ * modalità, rendering, comfort zone, dimensioni, timing, scoring, audio, vibrazione e persistenza.
  */
+
+export const MODES = {
+  zen: {
+    id: 'zen',
+    label: 'Zen',
+    subtitle: 'Per paponi gay · Nessun game over',
+    hasGameOver: false,
+    health: null,
+    combo: {
+      // In Zen un miss riduce la combo dolcemente invece di azzerarla di colpo
+      missMode: 'soft',
+      keepRatio: 0.5,
+      minLoss: 2,
+    },
+    timing: {
+      approachTimeMs: 760,
+      spawnIntervalMs: 880,
+      initialDelayMs: 750,
+      perfectWindowMs: 95,
+      goodWindowMs: 240,
+      missWindowMs: 290,
+      doubleTapToleranceMs: 125,
+    },
+    patterns: {
+      // Alta alternanza SX/DX per un flusso rilassato e naturale
+      alternationChance: 0.94,
+      doubleTapChance: 0.14,
+      swipeChance: 0.22,
+      minSinglesBetweenDoubles: 3,
+      doublePostDelayMultiplier: 1.2,
+    },
+    waves: null,
+  },
+
+  arcade: {
+    id: 'arcade',
+    label: 'Arcade',
+    subtitle: 'Swishhh · Difficoltà a onde',
+    hasGameOver: true,
+    health: {
+      max: 100,
+      start: 100,
+      missDamage: 22,
+      // Una coppia double-tap mancata infligge un solo danno leggermente più alto
+      doubleMissDamage: 26,
+      perfectHeal: 4,
+      goodHeal: 1.5,
+      doubleHealBonus: 1.25,
+      swipeHealBonus: 1.15,
+      lowThreshold: 30,
+    },
+    combo: {
+      missMode: 'reset',
+      keepRatio: 0,
+      minLoss: 0,
+    },
+    timing: {
+      approachTimeMs: 640,
+      spawnIntervalMs: 760,
+      initialDelayMs: 650,
+      perfectWindowMs: 70,
+      goodWindowMs: 185,
+      missWindowMs: 235,
+      doubleTapToleranceMs: 95,
+    },
+    patterns: {
+      alternationChance: 0.8,
+      doubleTapChance: 0.34,
+      swipeChance: 0.26,
+      minSinglesBetweenDoubles: 1,
+      doublePostDelayMultiplier: 1.12,
+    },
+    // Progressione a onde: build-up costante seguito da un breve respiro prima dell'onda successiva
+    waves: {
+      enabled: true,
+      buildUpDurationMs: 16000,
+      breatherDurationMs: 4000,
+      // Accelerazione progressiva dentro il build-up della singola onda
+      intraWaveIntervalDeltaMs: -90,
+      intraWaveApproachDeltaMs: -45,
+      // Incremento base di velocità a ogni nuova onda
+      waveIntervalStepMs: -45,
+      waveApproachStepMs: -25,
+      // Limiti minimi per restare sempre leggibile e giocabile su mobile
+      minSpawnIntervalMs: 380,
+      minApproachTimeMs: 400,
+      // Parametri della fase di respiro tra un'onda e la successiva
+      breatherIntervalMultiplier: 1.30,
+      breatherApproachBonusMs: 60,
+      disableDoublesInBreather: true,
+      breatherSwipeMultiplier: 0.40,
+      // Crescita graduale della densità di pattern speciali tra le onde
+      waveDoubleChanceStep: 0.025,
+      maxDoubleTapChance: 0.46,
+      waveSwipeChanceStep: 0.025,
+      maxSwipeChance: 0.38,
+    },
+  },
+};
+
 export const CONFIG = {
+  modes: MODES,
+
+  storage: {
+    key: 'thumbpulse.state.v1',
+    legacyMutedKey: 'thumbpulse.muted',
+    defaultMode: 'zen',
+  },
+
   render: {
     // Limite superiore al DPR per mantenere 60 fps stabili su display ad altissima densità
     maxDpr: 2,
     showComfortZoneGuide: true,
-    hudTopOffsetPx: 24,
+    hudTopOffsetPx: 18,
     hudHorizontalPaddingPx: 20,
+    // Barra energia Arcade e badge onda posizionati sotto Score/Combo, ben sopra la comfort zone
+    healthBarOffsetY: 56,
+    healthBarWidthRatio: 0.54,
+    healthBarMaxWidthPx: 220,
+    healthBarHeightPx: 7,
+    healthEasePerSecond: 10,
   },
 
   loop: {
     // Clamp massimo per dt (secondi) per evitare salti dopo cambio tab o notifiche
     maxDtSeconds: 0.05,
+    // Micro-countdown al Resume (ms). Impostare a 0 per ripartire istantaneamente.
+    resumeCountdownMs: 900,
+    resumeCountdownSteps: 3,
+    // Mette automaticamente in pausa se l'app/tab va in background durante il gioco
+    autoPauseOnBackground: true,
   },
 
   // Comfort zone ergonomica per i due pollici in portrait (coordinate normalizzate 0..1)
@@ -40,29 +159,24 @@ export const CONFIG = {
     doubleLinkLineWidth: 3,
   },
 
+  // Valori di riferimento base (le partite attive leggono il preset da MODES[modeId])
   timing: {
-    // Durata dell'avvicinamento dell'anello prima del momento perfetto (ms)
     approachTimeMs: 650,
-    // Intervallo base tra uno spawn e il successivo (ms)
     spawnIntervalMs: 800,
-    // Ritardo iniziale prima del primo target (ms)
     initialDelayMs: 650,
-    // Finestre di giudizio rispetto a hitTime (±ms)
     perfectWindowMs: 75,
     goodWindowMs: 200,
-    // Oltre hitTime + missWindowMs il target scade come MISS
     missWindowMs: 250,
-    // Finestra massima di sincronia tra i due pollici in un double-tap (range 80–120 ms)
     doubleTapToleranceMs: 100,
   },
 
   patterns: {
-    // Probabilità di generare un double-tap simultaneo collegato invece di un target singolo
+    alternationChance: 0.85,
+    maxConsecutiveSameSide: 3,
     doubleTapChance: 0.3,
-    // Probabilità che un target singolo sia uno swipe direzionale invece di un tap base
     swipeChance: 0.3,
-    // Evita due double-tap consecutivi troppo ravvicinati
     minSinglesBetweenDoubles: 1,
+    doublePostDelayMultiplier: 1.15,
   },
 
   // Parametri di riconoscimento e resa visiva per i target swipe direzionali
@@ -93,6 +207,7 @@ export const CONFIG = {
     missFadeDurationMs: 320,
     judgmentDurationMs: 420,
     judgmentRisePx: 26,
+    damageFlashDurationMs: 260,
   },
 
   colors: {
@@ -131,13 +246,29 @@ export const CONFIG = {
     hudSecondary: 'rgba(248, 250, 252, 0.62)',
     hudComboAccent: '#facc15',
 
+    // Barra energia e indicatore onda in Arcade
+    healthHigh: '#34d399',
+    healthMid: '#facc15',
+    healthLow: '#fb7185',
+    healthTrack: 'rgba(255, 255, 255, 0.11)',
+    damageFlashRgb: '251, 113, 133',
+    waveAccent: 'rgba(248, 250, 252, 0.65)',
+    breatherAccent: '#34d399',
+
     // Tripletta RGB (senza alpha) usata dal glow di combo: l'alpha viene calcolata dal renderer
     comboGlowRgb: '250, 204, 21',
 
-    // Bottone mute (applicati come CSS custom properties da main.js)
-    muteButtonBg: 'rgba(255, 255, 255, 0.07)',
-    muteButtonIcon: 'rgba(248, 250, 252, 0.62)',
-    muteButtonIconMuted: 'rgba(251, 113, 133, 0.9)',
+    // Token UI condivisi (applicati come CSS custom properties da ui.js)
+    uiSurface: 'rgba(15, 20, 34, 0.84)',
+    uiScrim: 'rgba(8, 11, 19, 0.72)',
+    uiBorder: 'rgba(255, 255, 255, 0.1)',
+    uiAccent: '#38bdf8',
+    uiAccentSecondary: '#a78bfa',
+    uiDanger: '#fb7185',
+    uiSuccess: '#34d399',
+    uiGold: '#facc15',
+    pauseButtonBg: 'rgba(255, 255, 255, 0.08)',
+    pauseButtonIcon: 'rgba(248, 250, 252, 0.78)',
   },
 
   // Juice visivo: tutto disattivabile/regolabile da qui
@@ -200,11 +331,9 @@ export const CONFIG = {
   },
 
   audio: {
-    enabled: true, // false = nessun AudioContext creato e bottone mute nascosto
+    enabled: true, // false = nessun AudioContext creato
     masterVolume: 0.85, // 0..1
     startMuted: false, // stato iniziale se l'utente non ha ancora scelto
-    showMuteButton: true,
-    storageKey: 'thumbpulse.muted', // persistenza della scelta mute
 
     // Preset click "cremoso" tarato dal Sound Lab (corpo thock + micro-transiente filtrato)
     click: {
@@ -224,12 +353,14 @@ export const CONFIG = {
     // Moltiplicatori di guadagno per tipo di azione
     volumes: {
       tapPerfect: 1.0,
-      tapGood: 0.86,
+      tapGood: 0.80,
       double: 0.92,
       swipe: 0.95,
-      whoosh: 0.24,
+      whoosh: 0,
       arm: 0.35,
       miss: 0.22,
+      countdown: 0.36,
+      gameOver: 0.3,
     },
 
     // Soglie fisse di combo: aggiungono layer progressivi senza snaturare il click
@@ -256,7 +387,7 @@ export const CONFIG = {
     // Whoosh dello swipe: rumore filtrato morbido coerente col click cremoso
     whoosh: {
       startHz: 420,
-      endHz: 2100,
+      endHz: 1500,
       q: 0.9,
       durationMs: 130,
     },
@@ -276,5 +407,6 @@ export const CONFIG = {
     doubleHitDurationMs: [5, 18, 5],
     swipeHitDurationMs: [5, 14, 5],
     missDurationMs: 6,
+    gameOverDurationMs: [18, 45, 28],
   },
 };

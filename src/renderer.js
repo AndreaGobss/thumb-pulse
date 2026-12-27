@@ -1,7 +1,18 @@
-import { CONFIG } from './config.js';
+import { CONFIG, MODES } from './config.js';
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
+}
+
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
 }
 
 /**
@@ -17,11 +28,16 @@ export function createRenderer(canvas) {
   let dpr = 1;
   let safeAreaTop = 0;
   let comboGlowLevel = 0; // 0..1, interpolato per evitare accensioni/spegnimenti bruschi
-  let lastRenderTime = null;
+  let displayedHealth = null; // interpolazione fluida della barra energia Arcade
 
   function getTargetRadius() {
     const { radiusRatio, minRadiusPx, maxRadiusPx } = CONFIG.target;
     return clamp(width * radiusRatio, minRadiusPx, maxRadiusPx);
+  }
+
+  function resetVisuals() {
+    comboGlowLevel = 0;
+    displayedHealth = null;
   }
 
   function resize(cssWidth, cssHeight, nextDpr, nextSafeAreaTop = 0) {
@@ -95,6 +111,39 @@ export function createRenderer(canvas) {
 
     const rgb = CONFIG.colors.comboGlowRgb;
     const innerRadius = Math.min(width, height) * g.innerRadiusRatio;
+    const outerRadius = Math.hypot(width, height) / 2;
+    const gradient = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      innerRadius,
+      width / 2,
+      height / 2,
+      outerRadius
+    );
+    gradient.addColorStop(0, `rgba(${rgb}, 0)`);
+    gradient.addColorStop(1, `rgba(${rgb}, 1)`);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
+  /** Micro-vignetta rossa sui bordi quando si perde energia in Arcade. */
+  function drawDamageFlash(state, now) {
+    if (state.lastDamageAt === null) {
+      return;
+    }
+    const age = now - state.lastDamageAt;
+    const dur = CONFIG.effects.damageFlashDurationMs;
+    if (age < 0 || age >= dur) {
+      return;
+    }
+
+    const alpha = (1 - age / dur) * 0.22;
+    const rgb = CONFIG.colors.damageFlashRgb;
+    const innerRadius = Math.min(width, height) * 0.42;
     const outerRadius = Math.hypot(width, height) / 2;
     const gradient = ctx.createRadialGradient(
       width / 2,
@@ -311,9 +360,10 @@ export function createRenderer(canvas) {
     const { x, y } = toPixelPos(target);
     const palette = getTargetPalette(target);
 
-    // Progresso temporale: 1.0 allo spawn -> 0.0 al momento perfetto (hitTime)
+    // Usa approachTimeMs congelato allo spawn sul singolo target per evitare scatti tra le onde
+    const approachMs = target.approachTimeMs || CONFIG.timing.approachTimeMs;
     const remainingMs = target.hitTime - now;
-    const progress = clamp(remainingMs / CONFIG.timing.approachTimeMs, 0, 1);
+    const progress = clamp(remainingMs / approachMs, 0, 1);
 
     // Fade-in rapido nei primi 120ms per evitare comparsa brusca
     const ageMs = now - target.spawnTime;
@@ -421,7 +471,8 @@ export function createRenderer(canvas) {
       } else if (fx.kind === 'pop') {
         // Pop elastico: oscillazione smorzata (parte da scala 1, sale rapida, rimbalza e si spegne)
         const pop = CONFIG.juice.pop;
-        const bump = pop.amplitude * Math.exp(-pop.damping * t) * Math.sin(t * Math.PI * 2 * pop.cycles);
+        const bump =
+          pop.amplitude * Math.exp(-pop.damping * t) * Math.sin(t * Math.PI * 2 * pop.cycles);
         const palette = getTargetPalette(fx.snapshot);
 
         ctx.globalAlpha = fade ** 1.4;
@@ -462,7 +513,72 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
-  function drawHud(state) {
+  function drawArcadeMeter(state, now, dtSeconds, topY) {
+    if (state.maxHealth === null || state.health === null) {
+      return;
+    }
+
+    if (displayedHealth === null) {
+      displayedHealth = state.health;
+    } else if (dtSeconds > 0) {
+      displayedHealth +=
+        (state.health - displayedHealth) * clamp(CONFIG.render.healthEasePerSecond * dtSeconds, 0, 1);
+    }
+
+    const ratio = clamp(displayedHealth / state.maxHealth, 0, 1);
+    const barW = Math.min(CONFIG.render.healthBarMaxWidthPx, width * CONFIG.render.healthBarWidthRatio);
+    const barH = CONFIG.render.healthBarHeightPx;
+    const barX = (width - barW) / 2;
+    const barY = topY + CONFIG.render.healthBarOffsetY;
+
+    const arcadeHealthCfg = MODES.arcade.health;
+    const lowRatio = arcadeHealthCfg ? arcadeHealthCfg.lowThreshold / arcadeHealthCfg.max : 0.3;
+
+    let fillColor = CONFIG.colors.healthHigh;
+    if (ratio <= lowRatio) {
+      fillColor = CONFIG.colors.healthLow;
+    } else if (ratio <= 0.55) {
+      fillColor = CONFIG.colors.healthMid;
+    }
+
+    ctx.save();
+
+    // Sfondo barra energia
+    drawRoundedRect(ctx, barX, barY, barW, barH, barH / 2);
+    ctx.fillStyle = CONFIG.colors.healthTrack;
+    ctx.fill();
+
+    // Riempimento energia con lieve pulsazione quando critica
+    if (ratio > 0.005) {
+      const fillW = Math.max(barH, barW * ratio);
+      const lowPulse =
+        ratio <= lowRatio ? 0.72 + 0.28 * Math.sin((now / 1000) * Math.PI * 5) : 1;
+
+      drawRoundedRect(ctx, barX, barY, fillW, barH, barH / 2);
+      ctx.globalAlpha = lowPulse;
+      ctx.fillStyle = fillColor;
+      ctx.fill();
+    }
+
+    // Indicatore onda discreto appena sotto la barra energia
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    const isBreather = state.wavePhase === 'breather';
+    ctx.fillStyle = isBreather ? CONFIG.colors.breatherAccent : CONFIG.colors.waveAccent;
+    const waveText = isBreather ? `WAVE ${state.wave} · RESPIRO` : `WAVE ${state.wave}`;
+    ctx.fillText(waveText, width / 2, barY + barH + 7);
+
+    ctx.restore();
+  }
+
+  function drawHud(state, now, dtSeconds) {
+    // Nel menu principale lo sfondo resta pulito senza numeri di gioco
+    if (state.phase === 'menu') {
+      return;
+    }
+
     const topY = safeAreaTop + CONFIG.render.hudTopOffsetPx;
     const padX = CONFIG.render.hudHorizontalPaddingPx;
 
@@ -490,41 +606,47 @@ export function createRenderer(canvas) {
     ctx.fillText(`${state.combo}x`, width - padX, topY + 14);
 
     ctx.restore();
+
+    drawArcadeMeter(state, now, dtSeconds, topY);
   }
 
-  function render(state, now) {
+  function render(state, now, dtSeconds = 0) {
     // Riallinea sempre la matrice DPR per sicurezza
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const radius = getTargetRadius();
-    const dtSeconds =
-      lastRenderTime === null ? 0 : clamp((now - lastRenderTime) / 1000, 0, CONFIG.loop.maxDtSeconds);
-    lastRenderTime = now;
+    const clampedDt = clamp(dtSeconds, 0, CONFIG.loop.maxDtSeconds);
 
     // Sfondo e glow restano fermi: solo il mondo di gioco trema
     drawBackground();
-    drawComboGlow(state, now, dtSeconds);
+    drawComboGlow(state, now, clampedDt);
+    drawDamageFlash(state, now);
 
     const shake = getShakeOffset(state, now);
     ctx.save();
     ctx.translate(shake.x, shake.y);
 
     drawComfortZoneGuide();
-    drawDoubleLinks(state.targets);
 
-    for (const target of state.targets) {
-      drawTarget(target, now, radius);
+    if (state.phase !== 'menu') {
+      drawDoubleLinks(state.targets);
+
+      for (const target of state.targets) {
+        drawTarget(target, now, radius);
+      }
+
+      drawEffects(state.effects, now, radius);
     }
 
-    drawEffects(state.effects, now, radius);
     ctx.restore();
 
-    drawHud(state);
+    drawHud(state, now, clampedDt);
   }
 
   return {
     resize,
     render,
+    resetVisuals,
     getMetrics() {
       return {
         width,

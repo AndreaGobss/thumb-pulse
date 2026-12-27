@@ -4,6 +4,8 @@ import { createGameLoop } from './game-loop.js';
 import { createInput } from './input.js';
 import { createPatternGenerator } from './patterns.js';
 import { createRenderer } from './renderer.js';
+import { createStorage } from './storage.js';
+import { createUI } from './ui.js';
 
 /**
  * Legge il valore effettivo di safe-area-inset-top esposto in styles.css (--safe-top)
@@ -29,10 +31,89 @@ function bootstrap() {
     throw new Error('Elemento #game-canvas non trovato nel DOM.');
   }
 
+  const storage = createStorage();
+  const initialSettings = storage.getSettings();
+  const initialStats = storage.getStats();
+
   const renderer = createRenderer(canvas);
-  const patternGenerator = createPatternGenerator();
-  const audio = createAudio();
-  const gameLoop = createGameLoop({ renderer, patternGenerator, audio });
+  const patternGenerator = createPatternGenerator(initialSettings.lastMode);
+  const audio = createAudio(initialSettings);
+
+  let ui = null;
+
+  const gameLoop = createGameLoop({
+    renderer,
+    patternGenerator,
+    audio,
+    initialModeId: initialSettings.lastMode,
+    initialHapticsEnabled: initialSettings.hapticsEnabled,
+    onPhaseChange(snapshot) {
+      ui?.syncPhase(snapshot);
+    },
+    onGameOver({ score, maxCombo, wave }) {
+      const { isNewBest, stats } = storage.recordArcadeResult({ score, maxCombo });
+      ui?.syncStats(stats);
+      ui?.showGameOver({
+        score,
+        maxCombo,
+        wave,
+        bestScore: stats.arcadeBestScore,
+        isNewBest,
+      });
+    },
+    onZenSessionEnd({ maxCombo }) {
+      const stats = storage.recordZenCombo(maxCombo);
+      ui?.syncStats(stats);
+    },
+  });
+
+  ui = createUI({
+    initialSettings,
+    initialStats,
+    onSelectMode(modeId) {
+      const next = storage.updateSettings({ lastMode: modeId });
+      gameLoop.setMode(next.lastMode);
+    },
+    onPlay(modeId) {
+      audio.unlock();
+      storage.updateSettings({ lastMode: modeId });
+      gameLoop.startGame(modeId);
+    },
+    onPause() {
+      gameLoop.pause();
+    },
+    onResume() {
+      audio.unlock();
+      gameLoop.resume();
+    },
+    onRestart() {
+      audio.unlock();
+      gameLoop.restart();
+    },
+    onMenu() {
+      gameLoop.returnToMenu();
+    },
+    onSettingsChange(partial) {
+      audio.unlock();
+      const next = storage.updateSettings(partial);
+      if (partial.audioEnabled !== undefined) {
+        audio.setEnabled(next.audioEnabled);
+      }
+      if (partial.masterVolume !== undefined) {
+        audio.setMasterVolume(next.masterVolume);
+      }
+      if (partial.hapticsEnabled !== undefined) {
+        gameLoop.setHapticsEnabled(next.hapticsEnabled);
+        if (next.hapticsEnabled && navigator.vibrate) {
+          navigator.vibrate(CONFIG.haptics.hitDurationMs);
+        }
+      }
+    },
+    onVolumePreview() {
+      audio.unlock();
+      audio.playUiTick(false);
+    },
+  });
 
   const input = createInput(canvas, {
     onPointerDown(pointer) {
@@ -53,6 +134,7 @@ function bootstrap() {
 
     renderer.resize(rect.width, rect.height, dpr, safeAreaTop);
     input.updateBounds();
+    gameLoop.renderCurrentFrame();
   }
 
   handleResize();
@@ -63,39 +145,37 @@ function bootstrap() {
     window.visualViewport.addEventListener('resize', handleResize);
   }
 
-  setupMuteButton(audio);
+  // Auto-pausa su cambio tab/app o perdita focus durante il gioco
+  if (CONFIG.loop.autoPauseOnBackground) {
+    const autoPause = () => {
+      const snap = gameLoop.getSnapshot();
+      if (snap.phase === 'playing' || (snap.phase === 'paused' && snap.resuming)) {
+        gameLoop.pause();
+      }
+    };
 
-  gameLoop.start();
-}
-
-/**
- * Bottone mute: elemento DOM fuori dal canvas, quindi non interferisce con il multi-touch del gioco.
- * Il click è un gesto utente valido, quindi sblocca anche l'AudioContext.
- */
-function setupMuteButton(audio) {
-  const button = document.getElementById('mute-btn');
-  if (!button || !CONFIG.audio.enabled || !CONFIG.audio.showMuteButton) {
-    return;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        autoPause();
+      }
+    });
+    window.addEventListener('blur', autoPause);
   }
 
-  button.style.setProperty('--mute-bg', CONFIG.colors.muteButtonBg);
-  button.style.setProperty('--mute-icon', CONFIG.colors.muteButtonIcon);
-  button.style.setProperty('--mute-icon-muted', CONFIG.colors.muteButtonIconMuted);
-
-  const refresh = () => {
-    const muted = audio.isMuted();
-    button.setAttribute('aria-pressed', String(muted));
-    button.setAttribute('aria-label', muted ? 'Attiva audio' : 'Silenzia audio');
-  };
-
-  button.addEventListener('click', () => {
-    audio.unlock();
-    audio.toggleMuted();
-    refresh();
+  // Comodità desktop: tasto Escape per pausa/riprendi o chiusura impostazioni
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const snap = gameLoop.getSnapshot();
+    if (snap.phase === 'playing') {
+      gameLoop.pause();
+    } else if (snap.phase === 'paused' && !snap.resuming) {
+      gameLoop.resume();
+    } else if (snap.phase === 'menu' && ui.isMenuSettingsOpen()) {
+      ui.closeMenuSettings();
+    }
   });
 
-  refresh();
-  button.hidden = false;
+  ui.syncPhase(gameLoop.getSnapshot());
 }
 
 bootstrap();

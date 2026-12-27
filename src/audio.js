@@ -12,7 +12,7 @@ const SILENT_FLOOR = 0.0001; // gli exponentialRamp non accettano 0
  * - Tier 2: apertura del warmthFilter + bus delay persistente corto e morbido.
  * - Tier 3: micro-shimmer percussivo su double-tap e swipe + cue discreto al cambio soglia.
  */
-export function createAudio() {
+export function createAudio(initialSettings = {}) {
   const cfg = CONFIG.audio;
 
   let ctx = null;
@@ -25,29 +25,18 @@ export function createAudio() {
   let delayWet = null;
   let noiseBuffer = null;
   let primed = false;
-  let userMuted = loadMuted();
   let currentTier = 0;
 
-  // ---------- persistenza mute ----------
-
-  function loadMuted() {
-    try {
-      const stored = window.localStorage.getItem(cfg.storageKey);
-      if (stored === '1') return true;
-      if (stored === '0') return false;
-    } catch (_err) {
-      // localStorage può essere bloccato (modalità privata): si usa il default
-    }
-    return Boolean(cfg.startMuted);
-  }
-
-  function saveMuted() {
-    try {
-      window.localStorage.setItem(cfg.storageKey, userMuted ? '1' : '0');
-    } catch (_err) {
-      // ignorato volutamente
-    }
-  }
+  // Stato runtime controllato da UI/storage e pausa del game loop
+  let enabled =
+    typeof initialSettings.audioEnabled === 'boolean'
+      ? initialSettings.audioEnabled
+      : Boolean(cfg.enabled && !cfg.startMuted);
+  let masterVolume =
+    typeof initialSettings.masterVolume === 'number'
+      ? Math.max(0, Math.min(1, initialSettings.masterVolume))
+      : cfg.masterVolume;
+  let suspendedByGame = false;
 
   // ---------- contesto, filtri persistenti, bus delay e sblocco ----------
 
@@ -66,7 +55,7 @@ export function createAudio() {
     warmthFilter.frequency.value = cfg.click.warmthLowpassHz;
 
     master = ctx.createGain();
-    master.gain.value = cfg.masterVolume;
+    master.gain.value = masterVolume;
 
     // Compressore dolce: evita picchi quando più click o layer si sovrappongono
     const compressor = ctx.createDynamicsCompressor();
@@ -115,16 +104,16 @@ export function createAudio() {
   }
 
   /**
-   * Va chiamata dentro un gesto utente (pointerdown). Crea il contesto, lo riprende se sospeso
-   * (anche dopo interruzioni iOS) ed esegue un buffer silenzioso per sbloccare Safari.
+   * Va chiamata dentro un gesto utente (pointerdown / click). Crea il contesto, lo riprende se
+   * sospeso (solo se non congelato dalla pausa di gioco) ed esegue un buffer silenzioso per Safari.
    */
   function unlock() {
     const c = ensureContext();
     if (!c) return;
 
-    if (c.state !== 'running') {
+    if (!suspendedByGame && c.state !== 'running') {
       c.resume().catch(() => {
-        // Alcuni browser richiedono un altro gesto utente: al prossimo pointerdown si riprova
+        // Alcuni browser richiedono un altro gesto utente: al prossimo tap si riprova
       });
     }
 
@@ -139,13 +128,58 @@ export function createAudio() {
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && ctx && ctx.state === 'suspended') {
+    // Non riattiva mai l'audio mentre la partita è congelata in pausa
+    if (!document.hidden && !suspendedByGame && enabled && ctx && ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
     }
   });
 
   function canPlay() {
-    return cfg.enabled && !userMuted && ctx !== null && ctx.state === 'running';
+    return (
+      cfg.enabled &&
+      enabled &&
+      masterVolume > 0.001 &&
+      !suspendedByGame &&
+      ctx !== null &&
+      ctx.state === 'running'
+    );
+  }
+
+  // ---------- controllo pausa/riprendi e impostazioni ----------
+
+  function suspend() {
+    suspendedByGame = true;
+    if (ctx && ctx.state === 'running') {
+      ctx.suspend().catch(() => {});
+    }
+  }
+
+  function resume() {
+    suspendedByGame = false;
+    if (enabled && ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  }
+
+  function resetTier() {
+    currentTier = 0;
+    if (ctx) {
+      syncTierBuses(0, ctx.currentTime);
+    }
+  }
+
+  function setEnabled(nextEnabled) {
+    enabled = Boolean(nextEnabled);
+    if (master && ctx) {
+      master.gain.setTargetAtTime(enabled ? masterVolume : 0, ctx.currentTime, 0.015);
+    }
+  }
+
+  function setMasterVolume(nextVolume) {
+    masterVolume = Math.max(0, Math.min(1, Number(nextVolume) || 0));
+    if (master && ctx && enabled) {
+      master.gain.setTargetAtTime(masterVolume, ctx.currentTime, 0.015);
+    }
   }
 
   // ---------- tier e sincronizzazione bus persistenti ----------
@@ -275,6 +309,7 @@ export function createAudio() {
 
   /** Whoosh morbido dello swipe (rumore filtrato passa-banda con sweep verso l'alto). */
   function triggerWhoosh(start, peak) {
+    if (peak <= 0.001) return;
     const w = cfg.whoosh;
     const duration = w.durationMs / 1000;
 
@@ -332,7 +367,7 @@ export function createAudio() {
     const tCfg = cfg.tiers;
     const v = cfg.volumes;
     const start = ctx.currentTime + 0.004;
-    master.gain.value = cfg.masterVolume;
+    master.gain.value = masterVolume;
 
     if (combo <= 1) {
       currentTier = 0;
@@ -398,7 +433,7 @@ export function createAudio() {
   function playArm() {
     if (!canPlay()) return;
 
-    master.gain.value = cfg.masterVolume;
+    master.gain.value = masterVolume;
     triggerClick({
       start: ctx.currentTime + 0.004,
       pitchMul: 0.88,
@@ -408,17 +443,20 @@ export function createAudio() {
     });
   }
 
-  /** Miss: tono basso e smorzato (dry); azzera il tier e richiude filtro/delay. */
-  function playMiss() {
-    currentTier = 0;
+  /**
+   * Miss: tono basso e smorzato (dry). Aggiorna il tier in base alla combo residua
+   * (0 in Arcade, ridotta dolcemente in Zen).
+   */
+  function playMiss(remainingCombo = 0) {
+    currentTier = getTierForCombo(remainingCombo);
 
     if (ctx) {
-      syncTierBuses(0, ctx.currentTime);
+      syncTierBuses(currentTier, ctx.currentTime);
     }
 
     if (!canPlay()) return;
 
-    master.gain.value = cfg.masterVolume;
+    master.gain.value = masterVolume;
     const m = cfg.miss;
     const start = ctx.currentTime + 0.005;
     const decay = m.decayMs / 1000;
@@ -446,23 +484,81 @@ export function createAudio() {
     osc.stop(start + decay + 0.04);
   }
 
-  function setMuted(value) {
-    userMuted = Boolean(value);
-    saveMuted();
+  /** Tick discreto per il micro-countdown al Resume o anteprima slider volume. */
+  function playUiTick(isAccent = false) {
+    if (!cfg.enabled || !enabled || masterVolume <= 0.001) return;
+    const c = ensureContext();
+    if (!c) return;
+    if (c.state === 'suspended') {
+      c.resume().catch(() => {});
+    }
+    if (c.state !== 'running') return;
+
+    master.gain.value = masterVolume;
+    triggerClick({
+      start: c.currentTime + 0.004,
+      pitchMul: isAccent ? 1.18 : 0.92,
+      gainMul: cfg.volumes.countdown,
+      sendToDelay: false,
+      useJitter: false,
+    });
+  }
+
+  /** Cue discendente morbido al Game Over (Arcade). */
+  function playGameOver() {
+    resetTier();
+    if (!canPlay()) return;
+
+    master.gain.value = masterVolume;
+    const start = ctx.currentTime + 0.01;
+    const notes = [
+      { delay: 0, startHz: 185, endHz: 140, dur: 0.16 },
+      { delay: 0.13, startHz: 138, endHz: 92, dur: 0.28 },
+    ];
+
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      const t0 = start + n.delay;
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.startHz, t0);
+      osc.frequency.exponentialRampToValueAtTime(n.endHz, t0 + n.dur);
+
+      filter.type = 'lowpass';
+      filter.frequency.value = 560;
+
+      gain.gain.setValueAtTime(SILENT_FLOOR, t0);
+      gain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, cfg.volumes.gameOver), t0 + 0.012);
+      gain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, t0 + n.dur);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(master);
+
+      osc.start(t0);
+      osc.stop(t0 + n.dur + 0.04);
+    }
   }
 
   return {
     unlock,
+    suspend,
+    resume,
+    resetTier,
     playHit,
     playArm,
     playMiss,
-    setMuted,
-    toggleMuted() {
-      setMuted(!userMuted);
-      return userMuted;
+    playUiTick,
+    playGameOver,
+    setEnabled,
+    setMasterVolume,
+    isEnabled() {
+      return enabled;
     },
-    isMuted() {
-      return userMuted;
+    getMasterVolume() {
+      return masterVolume;
     },
     isUnlocked() {
       return ctx !== null && ctx.state === 'running';

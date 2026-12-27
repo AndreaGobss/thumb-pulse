@@ -1,4 +1,4 @@
-import { CONFIG } from './config.js';
+import { CONFIG, MODES } from './config.js';
 
 function randomRange(min, max) {
   return min + Math.random() * (max - min);
@@ -23,19 +23,100 @@ const SWIPE_DIRECTIONS = [
 ];
 
 /**
- * Generatore di pattern: produce tap singoli alternati SX/DX,
- * target swipe direzionali e double-tap simultanei collegati dentro la comfort zone.
+ * Generatore di pattern guidato dal preset di modalità (MODES.zen / MODES.arcade).
+ * Produce tap singoli, swipe direzionali e double-tap simultanei dentro la comfort zone,
+ * modulando intervalli, approach time e frequenze lungo le onde in modalità Arcade.
  */
-export function createPatternGenerator() {
+export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMode) {
+  let modeId = Object.prototype.hasOwnProperty.call(MODES, initialModeId)
+    ? initialModeId
+    : CONFIG.storage.defaultMode;
   let nextTargetId = 1;
   let nextPairId = 1;
-  let nextSide = 'left';
-  let singlesSinceDouble = CONFIG.patterns.minSinglesBetweenDoubles;
+  let lastSingleSide = 'right'; // il primo singolo parte naturalmente a sinistra
+  let sameSideStreak = 0;
+  let singlesSinceDouble = MODES[modeId].patterns.minSinglesBetweenDoubles;
 
   const lastPosBySide = {
     left: null,
     right: null,
   };
+
+  function getMode() {
+    return MODES[modeId] || MODES.zen;
+  }
+
+  /**
+   * Calcola in forma chiusa lo stato dell'onda corrente a partire dal tempo di gioco
+   * (gameTimeMs). Essendo funzione pura di gameTimeMs, resta immune alle pause.
+   */
+  function getWaveSnapshot(gameTimeMs) {
+    const mode = getMode();
+    const t = mode.timing;
+    const p = mode.patterns;
+    const w = mode.waves;
+
+    if (!w || !w.enabled) {
+      return {
+        wave: 1,
+        wavePhase: 'steady',
+        spawnIntervalMs: t.spawnIntervalMs,
+        approachTimeMs: t.approachTimeMs,
+        doubleTapChance: p.doubleTapChance,
+        swipeChance: p.swipeChance,
+        allowDouble: true,
+      };
+    }
+
+    const cycleMs = w.buildUpDurationMs + w.breatherDurationMs;
+    const safeTime = Math.max(0, gameTimeMs);
+    const waveIndex = Math.floor(safeTime / cycleMs);
+    const inCycleMs = safeTime % cycleMs;
+    const isBreather = inCycleMs >= w.buildUpDurationMs;
+
+    const baseInterval = t.spawnIntervalMs + waveIndex * w.waveIntervalStepMs;
+    const baseApproach = t.approachTimeMs + waveIndex * w.waveApproachStepMs;
+    const waveDoubleChance = Math.min(
+      w.maxDoubleTapChance,
+      p.doubleTapChance + waveIndex * w.waveDoubleChanceStep
+    );
+    const waveSwipeChance = Math.min(
+      w.maxSwipeChance,
+      p.swipeChance + waveIndex * w.waveSwipeChanceStep
+    );
+
+    if (isBreather) {
+      return {
+        wave: waveIndex + 1,
+        wavePhase: 'breather',
+        spawnIntervalMs: Math.min(
+          t.spawnIntervalMs * 1.15,
+          Math.max(w.minSpawnIntervalMs, baseInterval) * w.breatherIntervalMultiplier
+        ),
+        approachTimeMs: Math.max(w.minApproachTimeMs, baseApproach + w.breatherApproachBonusMs),
+        doubleTapChance: w.disableDoublesInBreather ? 0 : waveDoubleChance * 0.5,
+        swipeChance: waveSwipeChance * w.breatherSwipeMultiplier,
+        allowDouble: !w.disableDoublesInBreather,
+      };
+    }
+
+    const buildProgress = clamp(inCycleMs / w.buildUpDurationMs, 0, 1);
+    return {
+      wave: waveIndex + 1,
+      wavePhase: 'buildup',
+      spawnIntervalMs: Math.max(
+        w.minSpawnIntervalMs,
+        baseInterval + buildProgress * w.intraWaveIntervalDeltaMs
+      ),
+      approachTimeMs: Math.max(
+        w.minApproachTimeMs,
+        baseApproach + buildProgress * w.intraWaveApproachDeltaMs
+      ),
+      doubleTapChance: waveDoubleChance,
+      swipeChance: waveSwipeChance,
+      allowDouble: true,
+    };
+  }
 
   /**
    * Calcola i limiti orizzontali normalizzati (0..1) per il pollice richiesto,
@@ -86,6 +167,26 @@ export function createPatternGenerator() {
   }
 
   /**
+   * Sceglie il lato SX/DX rispettando alternationChance del preset attivo
+   * e imponendo un tetto massimo di ripetizioni consecutive sullo stesso pollice.
+   */
+  function pickNextSide() {
+    const mode = getMode();
+    const maxSame = CONFIG.patterns.maxConsecutiveSameSide;
+    const mustAlternate = sameSideStreak >= maxSame;
+    const shouldAlternate = mustAlternate || Math.random() < mode.patterns.alternationChance;
+
+    const side = shouldAlternate ? (lastSingleSide === 'left' ? 'right' : 'left') : lastSingleSide;
+    if (side === lastSingleSide) {
+      sameSideStreak += 1;
+    } else {
+      sameSideStreak = 1;
+      lastSingleSide = side;
+    }
+    return side;
+  }
+
+  /**
    * Sceglie una direzione di swipe comoda per il pollice evitando di puntare
    * contro il bordo dello schermo quando il target nasce vicino ai margini.
    */
@@ -113,7 +214,17 @@ export function createPatternGenerator() {
     return pool[Math.floor(Math.random() * pool.length)];
   }
 
-  function createTarget({ type, side, pairId, nx, ny, spawnTime, direction = null, angleRad = 0 }) {
+  function createTarget({
+    type,
+    side,
+    pairId,
+    nx,
+    ny,
+    spawnTime,
+    approachTimeMs,
+    direction = null,
+    angleRad = 0,
+  }) {
     return {
       id: nextTargetId++,
       type,
@@ -122,7 +233,8 @@ export function createPatternGenerator() {
       nx,
       ny,
       spawnTime,
-      hitTime: spawnTime + CONFIG.timing.approachTimeMs,
+      approachTimeMs,
+      hitTime: spawnTime + approachTimeMs,
       status: 'active', // 'active' | 'armed' (double) | 'tracking' (swipe)
       armedAt: null,
       armedPointerId: null,
@@ -139,9 +251,13 @@ export function createPatternGenerator() {
     };
   }
 
-  function next(now) {
-    const canSpawnDouble = singlesSinceDouble >= CONFIG.patterns.minSinglesBetweenDoubles;
-    const spawnDouble = canSpawnDouble && Math.random() < CONFIG.patterns.doubleTapChance;
+  function next(gameNow) {
+    const mode = getMode();
+    const snapshot = getWaveSnapshot(gameNow);
+
+    const canSpawnDouble =
+      snapshot.allowDouble && singlesSinceDouble >= mode.patterns.minSinglesBetweenDoubles;
+    const spawnDouble = canSpawnDouble && Math.random() < snapshot.doubleTapChance;
 
     if (spawnDouble) {
       singlesSinceDouble = 0;
@@ -157,7 +273,8 @@ export function createPatternGenerator() {
             pairId,
             nx: leftPos.nx,
             ny: leftPos.ny,
-            spawnTime: now,
+            spawnTime: gameNow,
+            approachTimeMs: snapshot.approachTimeMs,
           }),
           createTarget({
             type: 'double',
@@ -165,20 +282,21 @@ export function createPatternGenerator() {
             pairId,
             nx: rightPos.nx,
             ny: rightPos.ny,
-            spawnTime: now,
+            spawnTime: gameNow,
+            approachTimeMs: snapshot.approachTimeMs,
           }),
         ],
         // Leggero respiro extra dopo una coppia simultanea
-        nextSpawnDelayMs: CONFIG.timing.spawnIntervalMs * 1.15,
+        nextSpawnDelayMs: snapshot.spawnIntervalMs * mode.patterns.doublePostDelayMultiplier,
+        wave: snapshot.wave,
+        wavePhase: snapshot.wavePhase,
       };
     }
 
     singlesSinceDouble += 1;
-    const side = nextSide;
-    nextSide = side === 'left' ? 'right' : 'left';
-
+    const side = pickNextSide();
     const pos = pickNormalizedPosition(side);
-    const spawnSwipe = Math.random() < CONFIG.patterns.swipeChance;
+    const spawnSwipe = Math.random() < snapshot.swipeChance;
 
     if (spawnSwipe) {
       const dir = pickSwipeDirection(pos);
@@ -190,12 +308,15 @@ export function createPatternGenerator() {
             pairId: null,
             nx: pos.nx,
             ny: pos.ny,
-            spawnTime: now,
+            spawnTime: gameNow,
+            approachTimeMs: snapshot.approachTimeMs,
             direction: dir.name,
             angleRad: dir.angleRad,
           }),
         ],
-        nextSpawnDelayMs: CONFIG.timing.spawnIntervalMs,
+        nextSpawnDelayMs: snapshot.spawnIntervalMs,
+        wave: snapshot.wave,
+        wavePhase: snapshot.wavePhase,
       };
     }
 
@@ -207,18 +328,26 @@ export function createPatternGenerator() {
           pairId: null,
           nx: pos.nx,
           ny: pos.ny,
-          spawnTime: now,
+          spawnTime: gameNow,
+          approachTimeMs: snapshot.approachTimeMs,
         }),
       ],
-      nextSpawnDelayMs: CONFIG.timing.spawnIntervalMs,
+      nextSpawnDelayMs: snapshot.spawnIntervalMs,
+      wave: snapshot.wave,
+      wavePhase: snapshot.wavePhase,
     };
   }
 
-  function reset() {
+  function reset(nextModeId = modeId) {
+    if (Object.prototype.hasOwnProperty.call(MODES, nextModeId)) {
+      modeId = nextModeId;
+    }
+    const mode = getMode();
     nextTargetId = 1;
     nextPairId = 1;
-    nextSide = 'left';
-    singlesSinceDouble = CONFIG.patterns.minSinglesBetweenDoubles;
+    lastSingleSide = 'right';
+    sameSideStreak = 0;
+    singlesSinceDouble = mode.patterns.minSinglesBetweenDoubles;
     lastPosBySide.left = null;
     lastPosBySide.right = null;
   }
@@ -226,5 +355,6 @@ export function createPatternGenerator() {
   return {
     next,
     reset,
+    getWaveSnapshot,
   };
 }

@@ -16,17 +16,208 @@
 <body>
   <main id="app" aria-label="ThumbPulse">
     <canvas id="game-canvas"></canvas>
-    <!-- Mute: fratello del canvas, quindi i suoi tocchi non arrivano mai al game input -->
-    <button id="mute-btn" type="button" aria-label="Audio" aria-pressed="false" hidden>
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M4 9v6h4l5 4V5L8 9H4z" />
-        <g class="waves">
-          <path d="M16 9a4 4 0 0 1 0 6" />
-          <path d="M18.5 6.5a8 8 0 0 1 0 11" />
-        </g>
-        <path class="slash" d="M17 9l5 6M22 9l-5 6" />
-      </svg>
-    </button>
+
+    <!-- Layer UI fratello del canvas: i tocchi su bottoni e overlay non raggiungono mai game input -->
+    <div id="ui-layer">
+      <!-- Bottone Pausa in-game, centrato in alto tra Score e Combo -->
+      <button id="pause-btn" class="icon-btn" type="button" aria-label="Metti in pausa" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <rect x="6" y="5" width="4" height="14" rx="1.5" />
+          <rect x="14" y="5" width="4" height="14" rx="1.5" />
+        </svg>
+      </button>
+
+      <!-- Micro-countdown discreto al Resume -->
+      <div id="countdown-overlay" class="countdown-overlay" aria-live="assertive" hidden>
+        <span id="countdown-value" class="countdown-value">3</span>
+      </div>
+
+      <!-- Overlay Menu iniziale -->
+      <section id="menu-overlay" class="overlay menu-overlay" aria-label="Menu iniziale">
+        <div class="menu-topbar">
+          <button
+            id="menu-settings-btn"
+            class="icon-btn"
+            type="button"
+            aria-label="Impostazioni"
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+
+        <header class="menu-brand">
+          <h1 class="brand-title">ThumbPulse</h1>
+          <p class="brand-tagline">Ditone pollicione</p>
+        </header>
+
+        <div class="menu-dock">
+          <div class="mode-selector" role="radiogroup" aria-label="Modalità di gioco">
+            <button
+              id="mode-btn-zen"
+              class="mode-card"
+              type="button"
+              role="radio"
+              aria-checked="true"
+              data-mode="zen"
+            >
+              <span class="mode-card-header">
+                <span class="mode-name" data-mode-label="zen">Zen</span>
+                <span class="mode-dot mode-dot-zen" aria-hidden="true"></span>
+              </span>
+              <span class="mode-desc" data-mode-subtitle="zen">Per paponi gay</span>
+              <span id="mode-meta-zen" class="mode-meta" hidden></span>
+            </button>
+
+            <button
+              id="mode-btn-arcade"
+              class="mode-card"
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-mode="arcade"
+            >
+              <span class="mode-card-header">
+                <span class="mode-name" data-mode-label="arcade">Arcade</span>
+                <span class="mode-dot mode-dot-arcade" aria-hidden="true"></span>
+              </span>
+              <span class="mode-desc" data-mode-subtitle="arcade">Swishhh</span>
+              <span id="mode-meta-arcade" class="mode-meta" hidden></span>
+            </button>
+          </div>
+
+          <button id="play-btn" class="btn btn-primary btn-lg" type="button">
+            Play
+          </button>
+        </div>
+      </section>
+
+      <!-- Overlay Pausa e Impostazioni -->
+      <section
+        id="pause-overlay"
+        class="overlay modal-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pause-title"
+        hidden
+      >
+        <div class="panel">
+          <header class="panel-header">
+            <h2 id="pause-title" class="panel-title">Pausa</h2>
+            <span id="pause-mode-pill" class="mode-pill" hidden>Arcade</span>
+          </header>
+
+          <div class="settings-list">
+            <div class="setting-row">
+              <div class="setting-copy">
+                <span class="setting-label">Audio</span>
+                <span class="setting-hint">Click ed effetti sonori</span>
+              </div>
+              <button
+                id="setting-audio"
+                class="switch"
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="Attiva o disattiva audio"
+              >
+                <span class="switch-thumb"></span>
+              </button>
+            </div>
+
+            <div id="volume-row" class="setting-row setting-row-slider">
+              <div class="setting-slider-header">
+                <label class="setting-label" for="setting-volume">Volume</label>
+                <span id="setting-volume-value" class="setting-value">85%</span>
+              </div>
+              <input
+                id="setting-volume"
+                class="slider"
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                value="85"
+                aria-label="Volume principale"
+              />
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-copy">
+                <span class="setting-label">Vibrazione</span>
+                <span class="setting-hint">Feedback tattile sui colpi</span>
+              </div>
+              <button
+                id="setting-haptics"
+                class="switch"
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="Attiva o disattiva vibrazione"
+              >
+                <span class="switch-thumb"></span>
+              </button>
+            </div>
+          </div>
+
+          <div id="pause-actions" class="panel-actions">
+            <button id="resume-btn" class="btn btn-primary btn-lg" type="button">Riprendi</button>
+            <div class="action-row">
+              <button id="restart-btn" class="btn btn-secondary" type="button">Ricomincia</button>
+              <button id="pause-menu-btn" class="btn btn-ghost" type="button">Menu</button>
+            </div>
+          </div>
+
+          <div id="settings-close-actions" class="panel-actions" hidden>
+            <button id="settings-close-btn" class="btn btn-primary btn-lg" type="button">Chiudi</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Overlay Game Over (solo Arcade) -->
+      <section
+        id="gameover-overlay"
+        class="overlay modal-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="gameover-title"
+        hidden
+      >
+        <div class="panel panel-gameover">
+          <header class="gameover-header">
+            <span id="gameover-new-best" class="new-best-badge" hidden>Nuovo Record</span>
+            <h2 id="gameover-title" class="panel-title">Game Over</h2>
+          </header>
+
+          <div class="score-hero">
+            <span class="score-hero-label">Punteggio</span>
+            <span id="gameover-score" class="score-hero-value">0</span>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-box">
+              <span class="stat-label">Best</span>
+              <span id="gameover-best" class="stat-value">0</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Max Combo</span>
+              <span id="gameover-combo" class="stat-value">0x</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Onda</span>
+              <span id="gameover-wave" class="stat-value">1</span>
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <button id="retry-btn" class="btn btn-primary btn-lg" type="button">Riprova</button>
+            <button id="gameover-menu-btn" class="btn btn-ghost" type="button">Menu</button>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
   <script type="module" src="./src/main.js"></script>
 </body>
