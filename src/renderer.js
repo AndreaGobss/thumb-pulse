@@ -130,6 +130,131 @@ export function createRenderer(canvas) {
     ctx.restore();
   }
 
+  /**
+   * Calcola il timestamp puramente visivo durante un micro-hitstop.
+   * Il clock di gioco e di input resta intatto: solo gli anelli di approccio (e opzionalmente
+   * i frame d'impatto) rallentano/si congelano per durationMs e poi si riallineano dolcemente
+   * in recoverMs senza mai andare all'indietro.
+   */
+  function getVisualNow(state, now) {
+    const hs = state.hitstop;
+    if (!hs || !CONFIG.juice.hitstop?.enabled) {
+      return now;
+    }
+
+    const elapsed = now - hs.startedAt;
+    if (elapsed <= 0) {
+      return now;
+    }
+
+    const timeScale = clamp(CONFIG.juice.hitstop.timeScale ?? 0, 0, 1);
+    const dur = hs.durationMs;
+    const rec = hs.recoverMs || 0;
+
+    if (elapsed <= dur) {
+      return hs.startedAt + elapsed * timeScale;
+    }
+
+    if (rec > 0 && elapsed < dur + rec) {
+      const lag = dur * (1 - timeScale);
+      const u = (elapsed - dur) / rec;
+      const easeRemaining = (1 - u) * (1 - u);
+      return now - lag * easeRemaining;
+    }
+
+    return now;
+  }
+
+  /**
+   * Pulse luminoso morbido SOLO sui lati esterni SX/DX al raggiungimento di una milestone.
+   * Usa gradienti radiali ellittici che si azzerano esattamente al bordo della comfort zone
+   * e sfumano dolcemente verso alto e basso (nessuna giunzione spezzata agli angoli).
+   */
+  function drawMilestoneBorderPulse(state, now) {
+    const ms = state.milestone;
+    const cfg = CONFIG.juice.milestones;
+    if (!ms || !cfg || !cfg.enabled) {
+      return;
+    }
+
+    const age = now - ms.startedAt;
+    const dur = ms.borderDurationMs;
+    if (age < 0 || age >= dur) {
+      return;
+    }
+
+    const intensity = cfg.modeIntensity?.[ms.modeId] ?? 1;
+    if (intensity <= 0.001) {
+      return;
+    }
+
+    const t = age / dur;
+    // Salita rapida (15% durata) seguita da dissolvenza morbida
+    const envelope = t < 0.15 ? t / 0.15 : (1 - (t - 0.15) / 0.85) ** 1.7;
+    const alpha = envelope * cfg.borderPulseMaxAlpha * intensity;
+    if (alpha < 0.004) {
+      return;
+    }
+
+    const rgb =
+      ms.modeId === 'zen'
+        ? CONFIG.colors.milestonePulseZenRgb || CONFIG.colors.milestonePulseRgb
+        : CONFIG.colors.milestonePulseRgb;
+
+    // Raggio orizzontale = margine laterale della comfort zone (0 overlap sui target)
+    const rx = Math.max(8, width * CONFIG.comfortZone.marginX);
+    const midY = height * ((CONFIG.comfortZone.top + CONFIG.comfortZone.bottom) / 2);
+    const ry = height * 0.44;
+    const scaleY = ry / rx;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Alone ellittico laterale sinistro (0 .. rx)
+    ctx.save();
+    ctx.translate(0, midY);
+    ctx.scale(1, scaleY);
+    const leftGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    leftGrad.addColorStop(0, `rgba(${rgb}, 1)`);
+    leftGrad.addColorStop(0.55, `rgba(${rgb}, 0.42)`);
+    leftGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = leftGrad;
+    ctx.fillRect(0, -rx, rx, rx * 2);
+    ctx.restore();
+
+    // Alone ellittico laterale destro (width - rx .. width)
+    ctx.save();
+    ctx.translate(width, midY);
+    ctx.scale(1, scaleY);
+    const rightGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    rightGrad.addColorStop(0, `rgba(${rgb}, 1)`);
+    rightGrad.addColorStop(0.55, `rgba(${rgb}, 0.42)`);
+    rightGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = rightGrad;
+    ctx.fillRect(-rx, -rx, rx, rx * 2);
+    ctx.restore();
+
+    // Sottile filetto neon solo sui due bordi laterali, sfumato dolcemente verso alto e basso
+    const rimTop = Math.max(0, midY - ry * 0.88);
+    const rimBottom = Math.min(height, midY + ry * 0.88);
+    const rimGrad = ctx.createLinearGradient(0, rimTop, 0, rimBottom);
+    rimGrad.addColorStop(0, `rgba(${rgb}, 0)`);
+    rimGrad.addColorStop(0.28, `rgba(${rgb}, 0.9)`);
+    rimGrad.addColorStop(0.72, `rgba(${rgb}, 0.9)`);
+    rimGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(1.25, rimTop);
+    ctx.lineTo(1.25, rimBottom);
+    ctx.moveTo(width - 1.25, rimTop);
+    ctx.lineTo(width - 1.25, rimBottom);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   /** Micro-vignetta rossa sui bordi quando si perde energia in Arcade. */
   function drawDamageFlash(state, now) {
     if (state.lastDamageAt === null) {
@@ -417,30 +542,67 @@ export function createRenderer(canvas) {
     ctx.save();
 
     for (const fx of effects) {
-      const elapsed = now - fx.createdAt;
-      const t = clamp(elapsed / fx.durationMs, 0, 1);
+      const rawElapsed = now - fx.createdAt;
+      const delayMs = fx.delayMs || 0;
+      if (rawElapsed < delayMs) {
+        continue;
+      }
+
+      const activeDuration = Math.max(1, fx.durationMs - delayMs);
+      const elapsed = rawElapsed - delayMs;
+      const t = clamp(elapsed / activeDuration, 0, 1);
       const fade = 1 - t;
 
       if (fx.kind === 'ring') {
         const x = fx.nx * width;
         const y = fx.ny * height;
-        const expandedRadius = radius * (1 + fx.expandScale * t);
+        const eased = 1 - (1 - t) * (1 - t);
+        const expandedRadius = radius * (1 + fx.expandScale * eased);
+        const baseAlpha = fx.grade === 'good' ? 0.72 : 1;
+        const baseWidth = fx.lineWidth || 4.5;
 
-        ctx.globalAlpha = fade;
+        ctx.globalAlpha = fade * baseAlpha;
         ctx.beginPath();
         ctx.arc(x, y, expandedRadius, 0, Math.PI * 2);
         ctx.strokeStyle = fx.color;
-        ctx.lineWidth = Math.max(1.5, 4.5 * fade);
+        ctx.lineWidth = Math.max(1.25, baseWidth * (0.25 + 0.75 * fade));
         ctx.stroke();
       } else if (fx.kind === 'flash') {
         const x = fx.nx * width;
         const y = fx.ny * height;
+        const peakAlpha = fx.alpha ?? CONFIG.juice.colorFlash.alpha;
+        // Perfect ha un flash più secco (decadimento più rapido), Good più morbido
+        const flashFade = fx.grade === 'perfect' ? fade ** 1.65 : fade ** 1.15;
 
-        ctx.globalAlpha = fade * CONFIG.juice.colorFlash.alpha;
+        ctx.globalAlpha = flashFade * peakAlpha;
         ctx.beginPath();
-        ctx.arc(x, y, radius * (1 + 0.25 * t), 0, Math.PI * 2);
+        ctx.arc(x, y, radius * (1 + (fx.grade === 'perfect' ? 0.28 : 0.18) * t), 0, Math.PI * 2);
         ctx.fillStyle = fx.color;
         ctx.fill();
+      } else if (fx.kind === 'burst') {
+        // Piccolo burst cromatico a micro-raggi minimali attorno al punto colpito (Perfect)
+        const cx = fx.nx * width;
+        const cy = fx.ny * height;
+        const eased = 1 - (1 - t) ** 3;
+        const spokes = fx.spokes || 6;
+        const innerR = radius * (0.78 + 0.45 * eased);
+        const outerR = innerR + radius * (fx.lengthRatio || 0.7) * (0.35 + 0.65 * fade);
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = Math.max(1.5, 3 * fade);
+        ctx.globalAlpha = fade * 0.92;
+        for (let i = 0; i < spokes; i += 1) {
+          const angle = (fx.angleOffset || 0) + (i / spokes) * Math.PI * 2;
+          const cos = Math.cos(angle);
+          const sin = Math.sin(angle);
+          ctx.strokeStyle = i % 2 === 0 ? fx.color : fx.accentColor;
+          ctx.beginPath();
+          ctx.moveTo(cx + cos * innerR, cy + sin * innerR);
+          ctx.lineTo(cx + cos * outerR, cy + sin * outerR);
+          ctx.stroke();
+        }
+        ctx.restore();
       } else if (fx.kind === 'linkFlash') {
         ctx.globalAlpha = fade * 0.9;
         ctx.strokeStyle = fx.color;
@@ -450,23 +612,59 @@ export function createRenderer(canvas) {
         ctx.moveTo(fx.nx1 * width, fx.ny1 * height);
         ctx.lineTo(fx.nx2 * width, fx.ny2 * height);
         ctx.stroke();
-      } else if (fx.kind === 'swipeStreak') {
-        const x = fx.nx * width;
-        const y = fx.ny * height;
-        const travel = radius * (0.8 + 1.8 * t);
-        const length = radius * (0.9 * fade + 0.3);
+      } else if (fx.kind === 'swipeTrail') {
+        // Scia direzionale fluida (3-5 segmenti interpolati) dal centro target lungo il vettore flick
+        const cfg = CONFIG.juice.swipeTrail;
+        const segments = clamp(Math.round(cfg.segments || 4), 3, 6);
+        const rawLen = fx.flickDistancePx || radius * 1.9;
+        const totalLen = clamp(
+          rawLen * 1.15,
+          radius * cfg.minLengthRatio,
+          radius * cfg.maxLengthRatio
+        );
+
+        const headEase = 1 - (1 - t) ** 3;
+        const headPos = totalLen * (0.35 + 0.65 * headEase);
+        const tailPos = headPos * (t * t * 0.88);
+        const span = Math.max(1, headPos - tailPos);
+        const widthMul = fx.grade === 'perfect' ? cfg.perfectWidthBoost : 0.88;
+        const lifeAlpha = fade ** 1.15;
 
         ctx.save();
-        ctx.globalAlpha = fade;
-        ctx.translate(x, y);
+        ctx.translate(fx.nx * width, fx.ny * height);
         ctx.rotate(fx.angleRad);
-        ctx.strokeStyle = fx.color;
-        ctx.lineWidth = Math.max(2, 6 * fade);
         ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(travel - length, 0);
-        ctx.lineTo(travel, 0);
-        ctx.stroke();
+
+        for (let i = 0; i < segments; i += 1) {
+          const frac0 = i / segments;
+          const frac1 = (i + 1) / segments;
+          const x0 = tailPos + span * frac0;
+          const x1 = tailPos + span * frac1;
+          const segWidth =
+            (cfg.tailWidthPx + (cfg.headWidthPx - cfg.tailWidthPx) * frac1) *
+            widthMul *
+            (0.45 + 0.55 * fade);
+
+          ctx.globalAlpha = lifeAlpha * (0.22 + 0.78 * frac1 ** 1.3);
+          ctx.strokeStyle = fx.color;
+          ctx.lineWidth = Math.max(1.2, segWidth);
+          ctx.beginPath();
+          ctx.moveTo(x0, 0);
+          ctx.lineTo(x1, 0);
+          ctx.stroke();
+        }
+
+        // Sottile core luminoso sulla parte anteriore della scia per i Perfect
+        if (fx.grade === 'perfect' && cfg.perfectCoreHighlight) {
+          ctx.globalAlpha = lifeAlpha * 0.85;
+          ctx.strokeStyle = CONFIG.colors.swipeTrailCore || CONFIG.colors.perfectFlash;
+          ctx.lineWidth = Math.max(1.2, cfg.headWidthPx * 0.34 * fade);
+          ctx.beginPath();
+          ctx.moveTo(tailPos + span * 0.45, 0);
+          ctx.lineTo(headPos, 0);
+          ctx.stroke();
+        }
+
         ctx.restore();
       } else if (fx.kind === 'pop') {
         // Pop elastico: oscillazione smorzata (parte da scala 1, sale rapida, rimbalza e si spegne)
@@ -488,25 +686,46 @@ export function createRenderer(canvas) {
         const eased = 1 - (1 - t) ** 3;
         const cx = fx.nx * width;
         const cy = fx.ny * height;
+        const baseAlpha = fx.grade === 'good' ? 0.75 : 1;
 
-        ctx.globalAlpha = fade;
-        ctx.fillStyle = fx.color;
-        for (const p of fx.particles) {
+        ctx.globalAlpha = fade * baseAlpha;
+        for (let i = 0; i < fx.particles.length; i += 1) {
+          const p = fx.particles[i];
           const dist = radius * 0.7 + p.distancePx * eased;
+          ctx.fillStyle = fx.glintColor && i % 3 === 0 ? fx.glintColor : fx.color;
           ctx.beginPath();
           ctx.arc(cx + p.cos * dist, cy + p.sin * dist, p.sizePx * (1 - 0.5 * t), 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (fx.kind === 'label') {
+        const ft = CONFIG.juice.floatingText;
+        const isPerfect = fx.grade === 'perfect';
+        const isGood = fx.grade === 'good';
+        const risePx = isPerfect || isGood ? ft.risePx || 20 : CONFIG.effects.judgmentRisePx;
         const x = fx.nx * width;
-        const y = fx.ny * height - CONFIG.effects.judgmentRisePx * t;
+        const y = fx.ny * height - risePx * (1 - (1 - t) * (1 - t));
+        const fontSize = isPerfect
+          ? ft.perfectFontSizePx || ft.fontSizePx
+          : isGood
+            ? ft.goodFontSizePx || ft.fontSizePx
+            : ft.fontSizePx;
 
-        ctx.globalAlpha = fade;
+        // Micro-pop iniziale solo su PERFECT; GOOD resta più discreto e attenuato
+        const scale = isPerfect ? 1 + (ft.perfectPopScale - 1) * (1 - t) ** 2 : 1;
+        const alpha = isGood ? fade * (ft.goodAlpha ?? 0.78) : fade;
+
+        ctx.save();
+        ctx.translate(x, y);
+        if (scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.globalAlpha = alpha;
         ctx.fillStyle = fx.color;
-        ctx.font = `700 ${CONFIG.juice.floatingText.fontSizePx}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(fx.text, x, y);
+        ctx.fillText(fx.text, 0, 0);
+        ctx.restore();
       }
     }
 
@@ -595,15 +814,37 @@ export function createRenderer(canvas) {
     ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.fillText(String(state.score), padX, topY + 14);
 
-    // Combo a destra
+    // Combo a destra (con lieve bump di scala al raggiungimento di una milestone)
+    let comboScale = 1;
+    const ms = state.milestone;
+    const mCfg = CONFIG.juice.milestones;
+    if (ms && mCfg && mCfg.enabled) {
+      const age = now - ms.startedAt;
+      if (age >= 0 && age < ms.bumpDurationMs) {
+        const intensity = mCfg.modeIntensity?.[ms.modeId] ?? 1;
+        const t = age / ms.bumpDurationMs;
+        // Impulso elastico morbido che sale subito e rientra a 1.0
+        const bumpEnv = Math.sin(t * Math.PI) * (1 - t * 0.35);
+        comboScale = 1 + mCfg.comboBumpScale * intensity * bumpEnv;
+      }
+    }
+
     ctx.textAlign = 'right';
     ctx.fillStyle = CONFIG.colors.hudSecondary;
     ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.fillText('COMBO', width - padX, topY);
 
+    ctx.save();
+    ctx.translate(width - padX, topY + 28);
+    if (comboScale !== 1) {
+      ctx.scale(comboScale, comboScale);
+    }
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
     ctx.fillStyle = state.combo > 0 ? CONFIG.colors.hudComboAccent : CONFIG.colors.hudPrimary;
     ctx.font = '700 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.fillText(`${state.combo}x`, width - padX, topY + 14);
+    ctx.fillText(`${state.combo}x`, 0, 0);
+    ctx.restore();
 
     ctx.restore();
 
@@ -616,10 +857,13 @@ export function createRenderer(canvas) {
 
     const radius = getTargetRadius();
     const clampedDt = clamp(dtSeconds, 0, CONFIG.loop.maxDtSeconds);
+    const visualNow = getVisualNow(state, now);
+    const effectNow = CONFIG.juice.hitstop?.freezeImpactEffects ? visualNow : now;
 
-    // Sfondo e glow restano fermi: solo il mondo di gioco trema
+    // Sfondo, glow e pulse perimetrale restano fermi: solo il mondo di gioco trema
     drawBackground();
     drawComboGlow(state, now, clampedDt);
+    drawMilestoneBorderPulse(state, now);
     drawDamageFlash(state, now);
 
     const shake = getShakeOffset(state, now);
@@ -632,10 +876,10 @@ export function createRenderer(canvas) {
       drawDoubleLinks(state.targets);
 
       for (const target of state.targets) {
-        drawTarget(target, now, radius);
+        drawTarget(target, visualNow, radius);
       }
 
-      drawEffects(state.effects, now, radius);
+      drawEffects(state.effects, effectNow, radius);
     }
 
     ctx.restore();

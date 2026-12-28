@@ -33,6 +33,10 @@ export function createGameLoop({
     effects: [],
     // Screen shake in corso ({ startedAt, durationMs, intensityPx }) o null
     shake: null,
+    // Micro-hitstop esclusivamente visivo ({ startedAt, durationMs, recoverMs }) o null
+    hitstop: null,
+    // Effetto visivo milestone di combo ({ threshold, index, startedAt, borderDurationMs, bumpDurationMs, modeId }) o null
+    milestone: null,
     // Timestamp (in gameTimeMs) dell'ultimo colpo riuscito / danno subito
     lastComboAt: null,
     lastDamageAt: null,
@@ -117,19 +121,60 @@ export function createGameLoop({
     return CONFIG.colors.missFeedback;
   }
 
-  /** Testo floating PERFECT / GOOD / MISS (disattivabile da CONFIG.juice.floatingText). */
-  function pushJudgmentLabel(nx, ny, text, color, now) {
-    if (!CONFIG.juice.floatingText.enabled) {
+  function getFlashColor(grade) {
+    if (grade === 'perfect') {
+      return CONFIG.colors.perfectFlash || CONFIG.colors.perfectFeedback;
+    }
+    if (grade === 'good') {
+      return CONFIG.colors.goodFlash || CONFIG.colors.goodFeedback;
+    }
+    return CONFIG.colors.missFeedback;
+  }
+
+  /**
+   * Micro-hitstop puramente visivo (non modifica mai clockOffsetMs né congela input.js).
+   * In Zen resta a 0 ms di default; in Arcade si attiva sui double-tap (e opzionalmente sui Perfect).
+   */
+  function triggerVisualHitstop(now, { isDouble = false, grade = 'good' } = {}) {
+    const cfg = CONFIG.juice.hitstop;
+    if (!cfg || !cfg.enabled) {
       return;
     }
+
+    const modeScale = cfg.modeScale?.[state.modeId] ?? 1;
+    if (modeScale <= 0) {
+      return;
+    }
+
+    const baseMs = isDouble ? cfg.doubleMs : grade === 'perfect' ? cfg.perfectMs : 0;
+    const durationMs = baseMs * modeScale;
+    if (durationMs <= 0) {
+      return;
+    }
+
+    state.hitstop = {
+      startedAt: now,
+      durationMs,
+      recoverMs: Math.max(0, cfg.recoverMs || 0),
+    };
+  }
+
+  /** Testo floating minimale PERFECT / GOOD (~250 ms) / MISS (disattivabile da CONFIG.juice.floatingText). */
+  function pushJudgmentLabel(nx, ny, text, color, now, grade = 'good') {
+    const cfg = CONFIG.juice.floatingText;
+    if (!cfg.enabled) {
+      return;
+    }
+    const isHit = grade === 'perfect' || grade === 'good';
     state.effects.push({
       kind: 'label',
       nx,
       ny,
       text,
       color,
+      grade,
       createdAt: now,
-      durationMs: CONFIG.effects.judgmentDurationMs,
+      durationMs: isHit ? cfg.durationMs || 250 : CONFIG.effects.judgmentDurationMs,
     });
   }
 
@@ -139,25 +184,33 @@ export function createGameLoop({
    * directionRad === null -> burst radiale (angoli equidistribuiti + jitter);
    * altrimenti cono di apertura swipeConeDeg centrato sulla direzione reale del flick.
    */
-  function pushParticles(nx, ny, color, now, directionRad = null) {
+  function pushParticles(nx, ny, color, now, { directionRad = null, grade = 'good' } = {}) {
     const cfg = CONFIG.juice.particles;
-    if (!cfg.enabled || cfg.count <= 0) {
+    if (!cfg.enabled) {
       return;
     }
 
+    const fb = CONFIG.juice.feedback?.[grade];
+    const count = fb?.particleCount ?? cfg.count;
+    if (count <= 0) {
+      return;
+    }
+
+    const distMul = fb?.particleDistanceMul ?? 1;
+    const sizeMul = fb?.particleSizeMul ?? 1;
     const coneRad = (cfg.swipeConeDeg * Math.PI) / 180;
     const particles = [];
-    for (let i = 0; i < cfg.count; i += 1) {
+    for (let i = 0; i < count; i += 1) {
       const angle =
         directionRad === null
-          ? (i / cfg.count) * Math.PI * 2 + randomRange(-0.25, 0.25)
+          ? (i / count) * Math.PI * 2 + randomRange(-0.25, 0.25)
           : directionRad + randomRange(-0.5, 0.5) * coneRad;
 
       particles.push({
         cos: Math.cos(angle),
         sin: Math.sin(angle),
-        distancePx: randomRange(cfg.distanceMinPx, cfg.distanceMaxPx),
-        sizePx: randomRange(cfg.sizeMinPx, cfg.sizeMaxPx),
+        distancePx: randomRange(cfg.distanceMinPx, cfg.distanceMaxPx) * distMul,
+        sizePx: randomRange(cfg.sizeMinPx, cfg.sizeMaxPx) * sizeMul,
       });
     }
 
@@ -166,6 +219,8 @@ export function createGameLoop({
       nx,
       ny,
       color,
+      glintColor: grade === 'perfect' ? CONFIG.colors.perfectFlash : null,
+      grade,
       particles,
       createdAt: now,
       durationMs: cfg.durationMs,
@@ -182,27 +237,71 @@ export function createGameLoop({
 
   function pushHitEffects(target, grade, now, { withLabel = true, directionRad = null } = {}) {
     const color = getGradeColor(grade);
+    const flashColor = getFlashColor(grade);
     const juice = CONFIG.juice;
+    const fb = juice.feedback?.[grade];
 
-    // Anello d'onda che si espande e sfuma
+    const ringExpandScale = fb?.ringExpandScale ?? juice.wave.expandScale;
+    const ringDurationMs = fb?.ringDurationMs ?? juice.wave.durationMs;
+    const ringLineWidth = fb?.ringLineWidth ?? 4.5;
+
+    // Anello d'onda primario differenziato tra Perfect (nitido) e Good (più morbido)
     state.effects.push({
       kind: 'ring',
       nx: target.nx,
       ny: target.ny,
       color,
-      expandScale: juice.wave.expandScale,
+      grade,
+      expandScale: ringExpandScale,
+      lineWidth: ringLineWidth,
+      delayMs: 0,
       createdAt: now,
-      durationMs: juice.wave.durationMs,
+      durationMs: ringDurationMs,
     });
+
+    // Secondo anello luminoso leggermente ritardato sui Perfect
+    if (fb?.doubleRing) {
+      const delayMs = fb.secondaryRingDelayMs || 42;
+      state.effects.push({
+        kind: 'ring',
+        nx: target.nx,
+        ny: target.ny,
+        color: CONFIG.colors.perfectRingSecondary || flashColor,
+        grade,
+        expandScale: fb.secondaryRingExpandScale ?? ringExpandScale * 0.72,
+        lineWidth: Math.max(2, ringLineWidth * 0.58),
+        delayMs,
+        createdAt: now,
+        durationMs: ringDurationMs + delayMs,
+      });
+    }
 
     if (juice.colorFlash.enabled) {
       state.effects.push({
         kind: 'flash',
         nx: target.nx,
         ny: target.ny,
-        color,
+        color: flashColor,
+        grade,
+        alpha: fb?.flashAlpha ?? juice.colorFlash.alpha,
         createdAt: now,
-        durationMs: CONFIG.effects.hitPulseDurationMs * 0.75,
+        durationMs: fb?.flashDurationMs ?? CONFIG.effects.hitPulseDurationMs * 0.75,
+      });
+    }
+
+    // Piccolo burst cromatico a micro-raggi sul punto colpito (solo Perfect)
+    if (fb?.burstEnabled) {
+      state.effects.push({
+        kind: 'burst',
+        nx: target.nx,
+        ny: target.ny,
+        color: flashColor,
+        accentColor: color,
+        spokes: fb.burstSpokes || 6,
+        lengthRatio: fb.burstLengthRatio || 0.72,
+        angleOffset: Math.random() * Math.PI,
+        createdAt: now,
+        durationMs: fb.burstDurationMs || 205,
       });
     }
 
@@ -212,6 +311,7 @@ export function createGameLoop({
         kind: 'pop',
         nx: target.nx,
         ny: target.ny,
+        grade,
         snapshot: { type: target.type, side: target.side, status: 'active' },
         createdAt: now,
         durationMs: juice.pop.durationMs,
@@ -224,25 +324,35 @@ export function createGameLoop({
         target.ny,
         grade === 'perfect' ? 'PERFECT' : 'GOOD',
         color,
-        now
+        now,
+        grade
       );
     }
 
-    pushParticles(target.nx, target.ny, color, now, directionRad);
+    pushParticles(target.nx, target.ny, color, now, { directionRad, grade });
   }
 
-  /** flickAngleRad è la direzione reale del gesto (non quella richiesta dal target). */
-  function pushSwipeHitEffects(target, grade, now, flickAngleRad) {
+  /**
+   * flickAngleRad e flickDistancePx provengono direttamente dal gesto già valutato
+   * (senza modificare input.js) e guidano la scia direzionale fluida dal centro del target.
+   */
+  function pushSwipeHitEffects(target, grade, now, flickAngleRad, flickDistancePx = 0) {
     pushHitEffects(target, grade, now, { directionRad: flickAngleRad });
-    state.effects.push({
-      kind: 'swipeStreak',
-      nx: target.nx,
-      ny: target.ny,
-      angleRad: target.angleRad,
-      color: getGradeColor(grade),
-      createdAt: now,
-      durationMs: CONFIG.effects.hitPulseDurationMs,
-    });
+
+    const trailCfg = CONFIG.juice.swipeTrail;
+    if (trailCfg && trailCfg.enabled) {
+      state.effects.push({
+        kind: 'swipeTrail',
+        nx: target.nx,
+        ny: target.ny,
+        angleRad: flickAngleRad,
+        flickDistancePx,
+        grade,
+        color: getGradeColor(grade),
+        createdAt: now,
+        durationMs: trailCfg.durationMs,
+      });
+    }
   }
 
   function pushArmEffect(target, now) {
@@ -270,7 +380,7 @@ export function createGameLoop({
       });
 
       if (CONFIG.juice.floatingText.showMiss) {
-        pushJudgmentLabel(target.nx, target.ny, 'MISS', CONFIG.colors.missFeedback, now);
+        pushJudgmentLabel(target.nx, target.ny, 'MISS', CONFIG.colors.missFeedback, now, 'miss');
       }
     }
   }
@@ -418,11 +528,34 @@ export function createGameLoop({
       points = Math.round(basePoints * CONFIG.scoring.swipeBonusMultiplier);
     }
 
+    const prevCombo = state.combo;
     state.score += points;
     state.combo += 1;
     state.lastComboAt = eventTime;
     if (state.combo > state.maxCombo) {
       state.maxCombo = state.combo;
+    }
+
+    // Controlla superamento di una milestone discreta di combo
+    const mCfg = CONFIG.juice.milestones;
+    if (mCfg && mCfg.enabled && Array.isArray(mCfg.thresholds)) {
+      const milestoneIndex = mCfg.thresholds.findIndex(
+        (threshold) => prevCombo < threshold && state.combo >= threshold
+      );
+      if (milestoneIndex !== -1) {
+        state.milestone = {
+          threshold: mCfg.thresholds[milestoneIndex],
+          index: milestoneIndex,
+          startedAt: eventTime,
+          borderDurationMs: mCfg.borderPulseDurationMs,
+          bumpDurationMs: mCfg.comboBumpDurationMs,
+          modeId: state.modeId,
+        };
+        audio.playComboMilestone?.({
+          index: milestoneIndex,
+          modeId: state.modeId,
+        });
+      }
     }
 
     // Recupero graduale energia in Arcade sui colpi puliti
@@ -522,6 +655,7 @@ export function createGameLoop({
       removeTargetsByIds(new Set([bestCandidate.id]));
       awardPoints(bestGrade, false, false, eventTime);
       pushHitEffects(bestCandidate, bestGrade, eventTime);
+      triggerVisualHitstop(eventTime, { isDouble: false, grade: bestGrade });
       audio.playHit({ kind: 'tap', grade: bestGrade, combo: state.combo });
       vibrate(CONFIG.haptics.hitDurationMs);
       return;
@@ -563,8 +697,10 @@ export function createGameLoop({
       (partner.ny + bestCandidate.ny) / 2,
       combinedGrade === 'perfect' ? 'PERFECT' : 'GOOD',
       getGradeColor(combinedGrade),
-      eventTime
+      eventTime,
+      combinedGrade
     );
+    triggerVisualHitstop(eventTime, { isDouble: true, grade: combinedGrade });
     if (CONFIG.juice.shake.onDouble) {
       triggerShake(eventTime);
     }
@@ -632,7 +768,8 @@ export function createGameLoop({
 
     removeTargetsByIds(new Set([target.id]));
     awardPoints(grade, false, true, eventTime);
-    pushSwipeHitEffects(target, grade, eventTime, gestureAngle);
+    pushSwipeHitEffects(target, grade, eventTime, gestureAngle, distancePx);
+    triggerVisualHitstop(eventTime, { isDouble: false, grade });
     if (CONFIG.juice.shake.onSwipe) {
       triggerShake(eventTime);
     }
@@ -727,6 +864,21 @@ export function createGameLoop({
 
     if (state.shake && gameNow - state.shake.startedAt >= state.shake.durationMs) {
       state.shake = null;
+    }
+
+    if (
+      state.hitstop &&
+      gameNow - state.hitstop.startedAt >= state.hitstop.durationMs + state.hitstop.recoverMs
+    ) {
+      state.hitstop = null;
+    }
+
+    if (
+      state.milestone &&
+      gameNow - state.milestone.startedAt >=
+        Math.max(state.milestone.borderDurationMs, state.milestone.bumpDurationMs)
+    ) {
+      state.milestone = null;
     }
   }
 
@@ -829,6 +981,8 @@ export function createGameLoop({
     state.targets = [];
     state.effects = [];
     state.shake = null;
+    state.hitstop = null;
+    state.milestone = null;
     state.lastComboAt = null;
     state.lastDamageAt = null;
     state.resuming = false;
@@ -928,6 +1082,8 @@ export function createGameLoop({
     state.targets = [];
     state.effects = [];
     state.shake = null;
+    state.hitstop = null;
+    state.milestone = null;
     state.lastComboAt = null;
     state.lastDamageAt = null;
     state.resuming = false;

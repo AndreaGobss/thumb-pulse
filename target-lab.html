@@ -1,0 +1,1404 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="theme-color" content="#0b0e17" />
+  <title>ThumbPulse — Target Lab</title>
+  <style>
+    :root {
+      --bg: #0b0e17;
+      --panel: #141926;
+      --panel-border: rgba(255, 255, 255, 0.08);
+      --text: #f4f7ff;
+      --muted: rgba(244, 247, 255, 0.62);
+      --accent: #38bdf8;
+      --accent-2: #a78bfa;
+      --warm: #fb923c;
+      --ok: #34d399;
+      --gold: #facc15;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 32px);
+      max-width: 540px;
+      margin: 0 auto;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 12px;
+    }
+
+    h1 {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .stage-wrap {
+      position: sticky;
+      top: calc(env(safe-area-inset-top, 0px) + 8px);
+      z-index: 10;
+      background: #0b0e17;
+      border: 1px solid var(--panel-border);
+      border-radius: 18px;
+      overflow: hidden;
+      margin-bottom: 12px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    #preview-canvas {
+      display: block;
+      width: 100%;
+      height: 290px;
+      touch-action: none;
+      cursor: pointer;
+    }
+
+    .stage-bar {
+      display: flex;
+      gap: 6px;
+      padding: 8px 10px;
+      background: rgba(20, 25, 38, 0.92);
+      border-top: 1px solid var(--panel-border);
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .stage-hint {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .stage-actions {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .mini-btn {
+      padding: 5px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--panel-border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .mini-btn:active {
+      transform: scale(0.96);
+    }
+
+    .mini-btn.active {
+      border-color: var(--gold);
+      color: var(--gold);
+      background: rgba(250, 204, 21, 0.14);
+    }
+
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .preset-btn {
+      padding: 8px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--panel-border);
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .preset-btn.selected {
+      border-color: var(--accent);
+      color: var(--text);
+      background: rgba(56, 189, 248, 0.16);
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .control {
+      margin-bottom: 10px;
+    }
+
+    .control:last-child {
+      margin-bottom: 0;
+    }
+
+    .control-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      margin-bottom: 5px;
+    }
+
+    .control-val {
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      height: 22px;
+    }
+
+    .toggle-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .chip {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--panel-border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .chip.active {
+      border-color: var(--accent-2);
+      color: var(--text);
+      background: rgba(167, 139, 250, 0.18);
+    }
+
+    .color-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .color-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      padding: 8px 6px;
+    }
+
+    .color-item label {
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .color-item input[type="color"] {
+      width: 34px;
+      height: 24px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .footer-actions {
+      display: flex;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .copy-btn {
+      flex: 1;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      background: rgba(52, 211, 153, 0.14);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .json-preview {
+      margin-top: 10px;
+      padding: 10px;
+      border-radius: 10px;
+      background: #080b12;
+      border: 1px solid var(--panel-border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: rgba(244, 247, 255, 0.8);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ThumbPulse Target Lab</h1>
+    <span class="subtitle">Minimal Circle Style Bench</span>
+  </header>
+
+  <div class="stage-wrap">
+    <canvas id="preview-canvas"></canvas>
+    <div class="stage-bar">
+      <span class="stage-hint">Tocca un cerchio per testare l'impatto</span>
+      <div class="stage-actions">
+        <button id="btn-play" class="mini-btn active" type="button">Anelli: ON</button>
+        <button id="btn-armed" class="mini-btn" type="button">Armed</button>
+        <button id="btn-perfect" class="mini-btn" type="button">Perfect</button>
+        <button id="btn-good" class="mini-btn" type="button">Good</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="presets" class="presets"></div>
+
+  <section class="card">
+    <div class="card-title">
+      <span>Corpo &amp; Riempimento</span>
+      <div id="fill-style-group" class="toggle-row"></div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Opacità riempimento</span>
+        <span id="val-fillAlpha" class="control-val"></span>
+      </div>
+      <input id="fillAlpha" type="range" min="0" max="0.55" step="0.02" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Spessore bordo esterno</span>
+        <span id="val-borderWidth" class="control-val"></span>
+      </div>
+      <input id="borderWidth" type="range" min="1.5" max="6" step="0.25" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Bordo interno (hairline)</span>
+        <button id="toggle-innerRing" class="chip" type="button"></button>
+      </div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Raggio bordo interno</span>
+        <span id="val-innerRingRatio" class="control-val"></span>
+      </div>
+      <input id="innerRingRatio" type="range" min="0.62" max="0.9" step="0.02" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Opacità bordo interno</span>
+        <span id="val-innerRingAlpha" class="control-val"></span>
+      </div>
+      <input id="innerRingAlpha" type="range" min="0.06" max="0.7" step="0.02" />
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">
+      <span>Glow &amp; Anello di Approccio</span>
+      <div id="approach-style-group" class="toggle-row"></div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Aura esterna (blur)</span>
+        <span id="val-glowBlurPx" class="control-val"></span>
+      </div>
+      <input id="glowBlurPx" type="range" min="0" max="24" step="1" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Intensità aura</span>
+        <span id="val-glowAlpha" class="control-val"></span>
+      </div>
+      <input id="glowAlpha" type="range" min="0" max="0.75" step="0.05" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Riflesso superiore (glass arc)</span>
+        <span id="val-specularAlpha" class="control-val"></span>
+      </div>
+      <input id="specularAlpha" type="range" min="0" max="0.55" step="0.02" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Spessore anello approccio</span>
+        <span id="val-approachLineWidth" class="control-val"></span>
+      </div>
+      <input id="approachLineWidth" type="range" min="1.5" max="5.5" step="0.25" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Opacità anello approccio</span>
+        <span id="val-approachAlpha" class="control-val"></span>
+      </div>
+      <input id="approachAlpha" type="range" min="0.3" max="1" step="0.04" />
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">
+      <span>Nucleo &amp; Iconografia</span>
+      <div id="core-style-group" class="toggle-row"></div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Dimensione nucleo</span>
+        <span id="val-coreSizePx" class="control-val"></span>
+      </div>
+      <input id="coreSizePx" type="range" min="2.5" max="12" step="0.5" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Micro-tacche cardinali</span>
+        <button id="toggle-ticks" class="chip" type="button"></button>
+      </div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Stile freccia Swipe</span>
+        <div id="swipe-style-group" class="toggle-row"></div>
+      </div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Collegamento Double-Tap</span>
+        <div id="link-style-group" class="toggle-row"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">
+      <span>Palette Colori</span>
+    </div>
+    <div id="palette-group" class="toggle-row"></div>
+    <div class="color-grid">
+      <div class="color-item">
+        <label for="color-left">SX</label>
+        <input id="color-left" type="color" />
+      </div>
+      <div class="color-item">
+        <label for="color-right">DX</label>
+        <input id="color-right" type="color" />
+      </div>
+      <div class="color-item">
+        <label for="color-double">Double</label>
+        <input id="color-double" type="color" />
+      </div>
+      <div class="color-item">
+        <label for="color-swipe">Swipe</label>
+        <input id="color-swipe" type="color" />
+      </div>
+    </div>
+  </section>
+
+  <div class="footer-actions">
+    <button id="btn-copy" class="copy-btn" type="button">Copia JSON parametri</button>
+  </div>
+  <pre id="json-preview" class="json-preview"></pre>
+
+  <script>
+    const PALETTES = {
+      default: {
+        label: 'Default',
+        left: '#38bdf8',
+        right: '#f472b6',
+        double: '#a78bfa',
+        swipe: '#fb923c',
+      },
+      nordicMint: {
+        label: 'Nordic Mint',
+        left: '#2dd4bf',
+        right: '#818cf8',
+        double: '#c084fc',
+        swipe: '#fbbf24',
+      },
+      sunsetVelvet: {
+        label: 'Sunset Velvet',
+        left: '#fb7185',
+        right: '#f59e0b',
+        double: '#e879f9',
+        swipe: '#38bdf8',
+      },
+      electricIce: {
+        label: 'Electric Ice',
+        left: '#60a5fa',
+        right: '#34d399',
+        double: '#facc15',
+        swipe: '#fb923c',
+      },
+    };
+
+    const PRESETS = {
+      current: {
+        label: 'Current (Asciutto)',
+        fillStyle: 'flat',
+        fillAlpha: 0.22,
+        borderWidth: 3,
+        innerRing: false,
+        innerRingRatio: 0.78,
+        innerRingAlpha: 0.25,
+        glowBlurPx: 0,
+        glowAlpha: 0,
+        specularAlpha: 0,
+        approachStyle: 'solid',
+        approachLineWidth: 3.5,
+        approachAlpha: 0.82,
+        coreStyle: 'dot',
+        coreSizePx: 4.5,
+        cardinalTicks: false,
+        swipeStyle: 'classic',
+        linkStyle: 'solid',
+      },
+      glassRing: {
+        label: 'Glass Ring',
+        fillStyle: 'soft-glass',
+        fillAlpha: 0.26,
+        borderWidth: 2.5,
+        innerRing: true,
+        innerRingRatio: 0.82,
+        innerRingAlpha: 0.34,
+        glowBlurPx: 12,
+        glowAlpha: 0.35,
+        specularAlpha: 0.32,
+        approachStyle: 'fading',
+        approachLineWidth: 2.75,
+        approachAlpha: 0.88,
+        coreStyle: 'ring',
+        coreSizePx: 5.5,
+        cardinalTicks: false,
+        swipeStyle: 'minimal-chevron',
+        linkStyle: 'gradient',
+      },
+      neonMinimal: {
+        label: 'Neon Minimal',
+        fillStyle: 'radial-rim',
+        fillAlpha: 0.24,
+        borderWidth: 2.75,
+        innerRing: false,
+        innerRingRatio: 0.78,
+        innerRingAlpha: 0.24,
+        glowBlurPx: 18,
+        glowAlpha: 0.55,
+        specularAlpha: 0.1,
+        approachStyle: 'soft-glow',
+        approachLineWidth: 2.5,
+        approachAlpha: 0.9,
+        coreStyle: 'ring',
+        coreSizePx: 6,
+        cardinalTicks: false,
+        swipeStyle: 'detached-arc',
+        linkStyle: 'gradient',
+      },
+      softCeramic: {
+        label: 'Soft Ceramic',
+        fillStyle: 'radial-center',
+        fillAlpha: 0.34,
+        borderWidth: 2.25,
+        innerRing: true,
+        innerRingRatio: 0.86,
+        innerRingAlpha: 0.42,
+        glowBlurPx: 8,
+        glowAlpha: 0.2,
+        specularAlpha: 0.24,
+        approachStyle: 'segmented',
+        approachLineWidth: 3,
+        approachAlpha: 0.78,
+        coreStyle: 'dot',
+        coreSizePx: 5,
+        cardinalTicks: false,
+        swipeStyle: 'minimal-chevron',
+        linkStyle: 'dashed',
+      },
+      precisionHud: {
+        label: 'Precision HUD',
+        fillStyle: 'radial-rim',
+        fillAlpha: 0.16,
+        borderWidth: 2,
+        innerRing: true,
+        innerRingRatio: 0.72,
+        innerRingAlpha: 0.28,
+        glowBlurPx: 10,
+        glowAlpha: 0.3,
+        specularAlpha: 0,
+        approachStyle: 'segmented',
+        approachLineWidth: 2.25,
+        approachAlpha: 0.86,
+        coreStyle: 'double-dot',
+        coreSizePx: 6.5,
+        cardinalTicks: true,
+        swipeStyle: 'detached-arc',
+        linkStyle: 'dashed',
+      },
+      hollowAura: {
+        label: 'Hollow Aura',
+        fillStyle: 'radial-rim',
+        fillAlpha: 0.36,
+        borderWidth: 2.5,
+        innerRing: false,
+        innerRingRatio: 0.8,
+        innerRingAlpha: 0.2,
+        glowBlurPx: 14,
+        glowAlpha: 0.4,
+        specularAlpha: 0.14,
+        approachStyle: 'fading',
+        approachLineWidth: 2.5,
+        approachAlpha: 0.84,
+        coreStyle: 'hollow',
+        coreSizePx: 6,
+        cardinalTicks: false,
+        swipeStyle: 'minimal-chevron',
+        linkStyle: 'gradient',
+      },
+    };
+
+    const state = {
+      ...PRESETS.glassRing,
+      colors: {
+        left: PALETTES.default.left,
+        right: PALETTES.default.right,
+        double: PALETTES.default.double,
+        swipe: PALETTES.default.swipe,
+      },
+    };
+    delete state.label;
+
+    let animateRings = true;
+    let previewArmed = false;
+    let ringClockMs = 0;
+    let lastWallMs = performance.now();
+    const effects = [];
+
+    const canvas = document.getElementById('preview-canvas');
+    const ctx = canvas.getContext('2d');
+    let width = 1;
+    let height = 1;
+    let dpr = 1;
+
+    function hexToRgb(hex) {
+      const clean = hex.replace('#', '');
+      const n = parseInt(clean, 16);
+      return {
+        r: (n >> 16) & 255,
+        g: (n >> 8) & 255,
+        b: n & 255,
+      };
+    }
+
+    function rgba(hex, alpha) {
+      const { r, g, b } = hexToRgb(hex);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+
+    function resizeCanvas() {
+      const rect = canvas.getBoundingClientRect();
+      width = Math.max(1, rect.width);
+      height = Math.max(1, rect.height);
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function getShowcaseTargets() {
+      const r = Math.max(28, Math.min(38, width * 0.082));
+      return {
+        radius: r,
+        items: [
+          { id: 'left', type: 'tap', label: 'TAP SX', x: width * 0.24, y: height * 0.3, phaseOffset: 0 },
+          { id: 'right', type: 'tap', label: 'TAP DX', x: width * 0.76, y: height * 0.3, phaseOffset: 0.32 },
+          { id: 'doubleL', type: 'double', label: 'DOUBLE', x: width * 0.22, y: height * 0.72, phaseOffset: 0.62, armed: previewArmed },
+          { id: 'doubleR', type: 'double', label: '', x: width * 0.45, y: height * 0.72, phaseOffset: 0.62, armed: false },
+          { id: 'swipe', type: 'swipe', label: 'SWIPE', x: width * 0.76, y: height * 0.72, angleRad: -0.35, phaseOffset: 0.15 },
+        ],
+      };
+    }
+
+    function getTargetColor(item) {
+      if (item.armed) return '#facc15';
+      if (item.type === 'double') return state.colors.double;
+      if (item.type === 'swipe') return state.colors.swipe;
+      return item.id === 'left' ? state.colors.left : state.colors.right;
+    }
+
+    function drawBackground() {
+      ctx.fillStyle = '#0b0e17';
+      ctx.fillRect(0, 0, width, height);
+
+      const g = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.5,
+        10,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.68
+      );
+      g.addColorStop(0, '#131a2b');
+      g.addColorStop(1, 'rgba(11, 14, 23, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, width, height);
+
+      // Comfort zone guide leggera
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([5, 7]);
+      ctx.strokeRect(width * 0.08, height * 0.1, width * 0.84, height * 0.8);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+      ctx.beginPath();
+      ctx.moveTo(width * 0.5, height * 0.1);
+      ctx.lineTo(width * 0.5, height * 0.9);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawDoubleLink(a, b) {
+      const armed = a.armed || b.armed;
+      const baseColor = armed ? '#facc15' : state.colors.double;
+
+      ctx.save();
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+
+      if (state.linkStyle === 'dashed') {
+        ctx.setLineDash([7, 7]);
+        ctx.strokeStyle = rgba(baseColor, armed ? 0.85 : 0.5);
+      } else if (state.linkStyle === 'gradient') {
+        const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+        grad.addColorStop(0, rgba(baseColor, armed ? 0.9 : 0.65));
+        grad.addColorStop(0.5, rgba(baseColor, armed ? 0.45 : 0.22));
+        grad.addColorStop(1, rgba(baseColor, armed ? 0.9 : 0.65));
+        ctx.strokeStyle = grad;
+      } else {
+        ctx.strokeStyle = rgba(baseColor, armed ? 0.85 : 0.45);
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawApproachRing(x, y, radius, progress, color, armed) {
+      ctx.save();
+      if (armed) {
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 1.18, 0, Math.PI * 2);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = state.approachLineWidth;
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
+      const approachRadius = radius * (1 + 1.25 * progress);
+      const fadeIn = Math.min(1, (1 - progress) * 4.5 + 0.18);
+      const alpha =
+        state.approachStyle === 'fading'
+          ? state.approachAlpha * (0.3 + 0.7 * (1 - progress))
+          : state.approachAlpha * fadeIn;
+
+      ctx.lineWidth = state.approachLineWidth;
+      ctx.lineCap = 'round';
+
+      if (state.approachStyle === 'soft-glow') {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 10;
+        ctx.strokeStyle = rgba(color, alpha * 0.95);
+      } else {
+        ctx.strokeStyle = `rgba(248, 250, 252, ${alpha})`;
+      }
+
+      if (state.approachStyle === 'segmented') {
+        const segs = 4;
+        const gap = 0.22;
+        const span = (Math.PI * 2) / segs - gap;
+        const spin = (1 - progress) * 0.55;
+        for (let i = 0; i < segs; i += 1) {
+          const a0 = spin + i * ((Math.PI * 2) / segs);
+          ctx.beginPath();
+          ctx.arc(x, y, approachRadius, a0, a0 + span);
+          ctx.stroke();
+        }
+      } else {
+        ctx.beginPath();
+        ctx.arc(x, y, approachRadius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawTargetFill(x, y, radius, color) {
+      if (state.fillAlpha <= 0.005) return;
+
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+
+      if (state.fillStyle === 'flat') {
+        ctx.fillStyle = rgba(color, state.fillAlpha);
+      } else if (state.fillStyle === 'radial-center') {
+        const g = ctx.createRadialGradient(x, y - radius * 0.2, radius * 0.1, x, y, radius);
+        g.addColorStop(0, rgba(color, Math.min(1, state.fillAlpha * 1.45)));
+        g.addColorStop(1, rgba(color, state.fillAlpha * 0.35));
+        ctx.fillStyle = g;
+      } else if (state.fillStyle === 'radial-rim') {
+        const g = ctx.createRadialGradient(x, y, radius * 0.15, x, y, radius);
+        g.addColorStop(0, rgba(color, state.fillAlpha * 0.08));
+        g.addColorStop(0.7, rgba(color, state.fillAlpha * 0.45));
+        g.addColorStop(1, rgba(color, Math.min(1, state.fillAlpha * 1.4)));
+        ctx.fillStyle = g;
+      } else {
+        // soft-glass
+        const g = ctx.createLinearGradient(x, y - radius, x, y + radius);
+        g.addColorStop(0, rgba(color, Math.min(1, state.fillAlpha * 1.35)));
+        g.addColorStop(0.55, rgba(color, state.fillAlpha * 0.55));
+        g.addColorStop(1, rgba(color, state.fillAlpha * 0.95));
+        ctx.fillStyle = g;
+      }
+      ctx.fill();
+    }
+
+    function drawSwipeGlyph(x, y, radius, angleRad, color) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angleRad);
+      ctx.strokeStyle = color;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (state.swipeStyle === 'classic') {
+        const tipX = radius + radius * 0.95;
+        const head = Math.max(7, radius * 0.24);
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(radius * 0.85, 0);
+        ctx.lineTo(tipX, 0);
+        ctx.stroke();
+
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(tipX - head, -head * 0.72);
+        ctx.lineTo(tipX, 0);
+        ctx.lineTo(tipX - head, head * 0.72);
+        ctx.stroke();
+
+        const inner = radius * 0.34;
+        ctx.beginPath();
+        ctx.moveTo(-inner * 0.65, 0);
+        ctx.lineTo(inner * 0.65, 0);
+        ctx.moveTo(inner * 0.05, -inner * 0.6);
+        ctx.lineTo(inner * 0.65, 0);
+        ctx.lineTo(inner * 0.05, inner * 0.6);
+        ctx.stroke();
+      } else if (state.swipeStyle === 'minimal-chevron') {
+        // Doppio chevron minimalista dentro + puntatore leggero esterno
+        const s = radius * 0.26;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.9, -s * 0.85);
+        ctx.lineTo(-s * 0.05, 0);
+        ctx.lineTo(-s * 0.9, s * 0.85);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(s * 0.15, -s * 0.85);
+        ctx.lineTo(s, 0);
+        ctx.lineTo(s * 0.15, s * 0.85);
+        ctx.stroke();
+
+        // Piccola guida esterna pulita
+        const tipX = radius * 1.48;
+        ctx.globalAlpha = 0.85;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(tipX - 6, -5.5);
+        ctx.lineTo(tipX, 0);
+        ctx.lineTo(tipX - 6, 5.5);
+        ctx.stroke();
+      } else {
+        // detached-arc: arco direzionale staccato + chevron centrale pulito
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 1.26, -0.42, 0.42);
+        ctx.stroke();
+
+        const tipX = radius * 1.46;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(tipX - 5.5, -5);
+        ctx.lineTo(tipX, 0);
+        ctx.lineTo(tipX - 5.5, 5);
+        ctx.stroke();
+
+        const s = radius * 0.28;
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.4, -s * 0.85);
+        ctx.lineTo(s * 0.55, 0);
+        ctx.lineTo(-s * 0.4, s * 0.85);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function drawCore(x, y, radius, color) {
+      const sz = state.coreSizePx;
+      ctx.save();
+      if (state.coreStyle === 'dot') {
+        ctx.beginPath();
+        ctx.arc(x, y, sz, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+      } else if (state.coreStyle === 'ring') {
+        ctx.beginPath();
+        ctx.arc(x, y, sz, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      } else if (state.coreStyle === 'double-dot') {
+        ctx.beginPath();
+        ctx.arc(x, y, sz * 1.25, 0, Math.PI * 2);
+        ctx.strokeStyle = rgba(color, 0.5);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(2, sz * 0.48), 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+      }
+      // 'hollow' = nessun nucleo centrale
+      ctx.restore();
+    }
+
+    function drawTargetCircle(item, radius, progress) {
+      const color = getTargetColor(item);
+      const { x, y } = item;
+
+      drawApproachRing(x, y, radius, progress, color, item.armed);
+
+      ctx.save();
+
+      // Aura esterna opzionale
+      if (state.glowBlurPx > 0 && state.glowAlpha > 0.01) {
+        ctx.save();
+        ctx.shadowColor = rgba(color, state.glowAlpha);
+        ctx.shadowBlur = state.glowBlurPx;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = rgba(color, Math.min(1, state.glowAlpha + 0.35));
+        ctx.lineWidth = state.borderWidth;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Fill del corpo
+      drawTargetFill(x, y, radius, color);
+
+      // Riflesso superiore (glass specular arc)
+      if (state.specularAlpha > 0.01) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, radius - state.borderWidth * 0.8, -Math.PI * 0.82, -Math.PI * 0.18);
+        ctx.strokeStyle = `rgba(255, 255, 255, ${state.specularAlpha})`;
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Bordo esterno nitido
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.lineWidth = state.borderWidth;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+
+      // Bordo interno hairline opzionale
+      if (state.innerRing) {
+        ctx.beginPath();
+        ctx.arc(x, y, radius * state.innerRingRatio, 0, Math.PI * 2);
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = rgba(color, state.innerRingAlpha);
+        ctx.stroke();
+      }
+
+      // Micro-tacche cardinali opzionali
+      if (state.cardinalTicks) {
+        const inner = radius * 0.78;
+        const outer = radius * 0.96;
+        ctx.strokeStyle = rgba(color, 0.75);
+        ctx.lineWidth = 1.5;
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 4; i += 1) {
+          const a = (i * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(x + Math.cos(a) * inner, y + Math.sin(a) * inner);
+          ctx.lineTo(x + Math.cos(a) * outer, y + Math.sin(a) * outer);
+          ctx.stroke();
+        }
+      }
+
+      // Nucleo o freccia swipe
+      if (item.type === 'swipe') {
+        drawSwipeGlyph(x, y, radius, item.angleRad, color);
+      } else {
+        drawCore(x, y, radius, color);
+      }
+
+      ctx.restore();
+
+      // Etichetta piccola sotto al cerchio
+      if (item.label) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(244, 247, 255, 0.45)';
+        ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(item.label, item.id === 'doubleL' ? width * 0.335 : x, y + radius + 18);
+        ctx.restore();
+      }
+    }
+
+    function spawnTestHit(item, grade, radius) {
+      const now = performance.now();
+      const isPerfect = grade === 'perfect';
+      effects.push({
+        x: item.x,
+        y: item.y,
+        grade,
+        radius,
+        isSwipe: item.type === 'swipe',
+        angleRad: item.angleRad || 0,
+        createdAt: now,
+        durationMs: isPerfect ? 340 : 280,
+      });
+    }
+
+    function drawTestEffects(now) {
+      for (let i = effects.length - 1; i >= 0; i -= 1) {
+        const fx = effects[i];
+        const t = (now - fx.createdAt) / fx.durationMs;
+        if (t >= 1) {
+          effects.splice(i, 1);
+          continue;
+        }
+        const fade = 1 - t;
+        const isPerfect = fx.grade === 'perfect';
+        const mainColor = isPerfect ? '#34d399' : '#38bdf8';
+        const flashColor = isPerfect ? '#fef3c7' : '#7dd3fc';
+
+        ctx.save();
+        // Flash
+        ctx.globalAlpha = (isPerfect ? fade ** 1.6 * 0.58 : fade * 0.25);
+        ctx.fillStyle = flashColor;
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, fx.radius * (1 + 0.24 * t), 0, Math.PI * 2);
+        ctx.fill();
+
+        // Anello primario
+        const eased = 1 - (1 - t) * (1 - t);
+        ctx.globalAlpha = fade * (isPerfect ? 1 : 0.72);
+        ctx.strokeStyle = mainColor;
+        ctx.lineWidth = Math.max(1.2, (isPerfect ? 4.6 : 2.8) * fade);
+        ctx.beginPath();
+        ctx.arc(fx.x, fx.y, fx.radius * (1 + (isPerfect ? 1.25 : 0.85) * eased), 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Doppio anello + micro-raggi su Perfect
+        if (isPerfect) {
+          if (t > 0.12) {
+            const t2 = (t - 0.12) / 0.88;
+            ctx.globalAlpha = (1 - t2) * 0.9;
+            ctx.strokeStyle = '#fde68a';
+            ctx.lineWidth = Math.max(1.2, 2.5 * (1 - t2));
+            ctx.beginPath();
+            ctx.arc(fx.x, fx.y, fx.radius * (1 + 0.88 * (1 - (1 - t2) ** 2)), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          ctx.globalAlpha = fade * 0.9;
+          ctx.lineCap = 'round';
+          ctx.lineWidth = Math.max(1.4, 2.8 * fade);
+          const innerR = fx.radius * (0.8 + 0.45 * eased);
+          const outerR = innerR + fx.radius * 0.65 * (0.35 + 0.65 * fade);
+          for (let s = 0; s < 6; s += 1) {
+            const a = (s / 6) * Math.PI * 2 + 0.3;
+            ctx.strokeStyle = s % 2 === 0 ? flashColor : mainColor;
+            ctx.beginPath();
+            ctx.moveTo(fx.x + Math.cos(a) * innerR, fx.y + Math.sin(a) * innerR);
+            ctx.lineTo(fx.x + Math.cos(a) * outerR, fx.y + Math.sin(a) * outerR);
+            ctx.stroke();
+          }
+        }
+
+        // Scia swipe rapida
+        if (fx.isSwipe && t < 0.55) {
+          const ts = t / 0.55;
+          const totalLen = fx.radius * 2.1;
+          const headPos = totalLen * (0.35 + 0.65 * (1 - (1 - ts) ** 3));
+          const tailPos = headPos * (ts * ts * 0.85);
+          ctx.save();
+          ctx.translate(fx.x, fx.y);
+          ctx.rotate(fx.angleRad);
+          ctx.lineCap = 'round';
+          for (let seg = 0; seg < 4; seg += 1) {
+            const f0 = seg / 4;
+            const f1 = (seg + 1) / 4;
+            ctx.globalAlpha = (1 - ts) * (0.25 + 0.75 * f1);
+            ctx.strokeStyle = mainColor;
+            ctx.lineWidth = (1.5 + 6 * f1) * (1 - ts * 0.5);
+            ctx.beginPath();
+            ctx.moveTo(tailPos + (headPos - tailPos) * f0, 0);
+            ctx.lineTo(tailPos + (headPos - tailPos) * f1, 0);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Pop testuale minimale (~250ms)
+        if (t < 0.75) {
+          const tl = t / 0.75;
+          ctx.globalAlpha = (1 - tl) * (isPerfect ? 1 : 0.78);
+          ctx.fillStyle = mainColor;
+          ctx.font = `700 ${isPerfect ? 13 : 11}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(isPerfect ? 'PERFECT' : 'GOOD', fx.x, fx.y - 20 * (1 - (1 - tl) ** 2));
+        }
+
+        ctx.restore();
+      }
+    }
+
+    function frame(wallNow) {
+      const dt = Math.min(0.05, Math.max(0, (wallNow - lastWallMs) / 1000));
+      lastWallMs = wallNow;
+      if (animateRings) {
+        ringClockMs += dt * 1000;
+      }
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawBackground();
+
+      const { radius, items } = getShowcaseTargets();
+      drawDoubleLink(items[2], items[3]);
+
+      const cycleMs = 1350;
+      for (const item of items) {
+        const raw = ((ringClockMs / cycleMs) + item.phaseOffset) % 1;
+        const progress = 1 - raw;
+        drawTargetCircle(item, radius, progress);
+      }
+
+      drawTestEffects(wallNow);
+      requestAnimationFrame(frame);
+    }
+
+    // ---------- UI wiring ----------
+    const SLIDERS = [
+      ['fillAlpha', ''],
+      ['borderWidth', ' px'],
+      ['innerRingRatio', ''],
+      ['innerRingAlpha', ''],
+      ['glowBlurPx', ' px'],
+      ['glowAlpha', ''],
+      ['specularAlpha', ''],
+      ['approachLineWidth', ' px'],
+      ['approachAlpha', ''],
+      ['coreSizePx', ' px'],
+    ];
+
+    const CHIP_GROUPS = [
+      {
+        containerId: 'fill-style-group',
+        key: 'fillStyle',
+        options: [
+          ['flat', 'Flat'],
+          ['radial-center', 'Center'],
+          ['radial-rim', 'Rim'],
+          ['soft-glass', 'Glass'],
+        ],
+      },
+      {
+        containerId: 'approach-style-group',
+        key: 'approachStyle',
+        options: [
+          ['solid', 'Solid'],
+          ['fading', 'Fading'],
+          ['soft-glow', 'Glow'],
+          ['segmented', 'Arc'],
+        ],
+      },
+      {
+        containerId: 'core-style-group',
+        key: 'coreStyle',
+        options: [
+          ['dot', 'Dot'],
+          ['ring', 'Ring'],
+          ['double-dot', 'Reticle'],
+          ['hollow', 'Hollow'],
+        ],
+      },
+      {
+        containerId: 'swipe-style-group',
+        key: 'swipeStyle',
+        options: [
+          ['classic', 'Classic'],
+          ['minimal-chevron', 'Chevron'],
+          ['detached-arc', 'Arc'],
+        ],
+      },
+      {
+        containerId: 'link-style-group',
+        key: 'linkStyle',
+        options: [
+          ['solid', 'Solid'],
+          ['gradient', 'Fade'],
+          ['dashed', 'Dashed'],
+        ],
+      },
+    ];
+
+    const jsonPreview = document.getElementById('json-preview');
+
+    function syncUI() {
+      for (const [key, unit] of SLIDERS) {
+        const input = document.getElementById(key);
+        const valEl = document.getElementById('val-' + key);
+        input.value = state[key];
+        valEl.textContent = state[key] + unit;
+      }
+
+      const innerBtn = document.getElementById('toggle-innerRing');
+      innerBtn.textContent = state.innerRing ? 'ON' : 'OFF';
+      innerBtn.classList.toggle('active', state.innerRing);
+
+      const ticksBtn = document.getElementById('toggle-ticks');
+      ticksBtn.textContent = state.cardinalTicks ? 'ON' : 'OFF';
+      ticksBtn.classList.toggle('active', state.cardinalTicks);
+
+      for (const group of CHIP_GROUPS) {
+        document
+          .querySelectorAll(`#${group.containerId} .chip`)
+          .forEach((btn) => btn.classList.toggle('active', btn.dataset.value === state[group.key]));
+      }
+
+      document.getElementById('color-left').value = state.colors.left;
+      document.getElementById('color-right').value = state.colors.right;
+      document.getElementById('color-double').value = state.colors.double;
+      document.getElementById('color-swipe').value = state.colors.swipe;
+
+      jsonPreview.textContent = JSON.stringify(state, null, 2);
+    }
+
+    for (const [key] of SLIDERS) {
+      document.getElementById(key).addEventListener('input', (e) => {
+        state[key] = parseFloat(e.target.value);
+        syncUI();
+      });
+    }
+
+    document.getElementById('toggle-innerRing').addEventListener('click', () => {
+      state.innerRing = !state.innerRing;
+      syncUI();
+    });
+
+    document.getElementById('toggle-ticks').addEventListener('click', () => {
+      state.cardinalTicks = !state.cardinalTicks;
+      syncUI();
+    });
+
+    for (const group of CHIP_GROUPS) {
+      const el = document.getElementById(group.containerId);
+      for (const [value, label] of group.options) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip';
+        btn.dataset.value = value;
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          state[group.key] = value;
+          syncUI();
+        });
+        el.appendChild(btn);
+      }
+    }
+
+    // Presets
+    const presetsEl = document.getElementById('presets');
+    Object.entries(PRESETS).forEach(([id, preset]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-btn' + (id === 'glassRing' ? ' selected' : '');
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.preset-btn').forEach((b) => b.classList.remove('selected'));
+        btn.classList.add('selected');
+        const { label, ...params } = preset;
+        Object.assign(state, params);
+        syncUI();
+      });
+      presetsEl.appendChild(btn);
+    });
+
+    // Palettes
+    const paletteGroup = document.getElementById('palette-group');
+    Object.entries(PALETTES).forEach(([id, pal], idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip' + (idx === 0 ? ' active' : '');
+      btn.textContent = pal.label;
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#palette-group .chip').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.colors = {
+          left: pal.left,
+          right: pal.right,
+          double: pal.double,
+          swipe: pal.swipe,
+        };
+        syncUI();
+      });
+      paletteGroup.appendChild(btn);
+    });
+
+    ['left', 'right', 'double', 'swipe'].forEach((key) => {
+      document.getElementById('color-' + key).addEventListener('input', (e) => {
+        state.colors[key] = e.target.value;
+        document.querySelectorAll('#palette-group .chip').forEach((b) => b.classList.remove('active'));
+        syncUI();
+      });
+    });
+
+    // Stage buttons & canvas tap interaction
+    const playBtn = document.getElementById('btn-play');
+    playBtn.addEventListener('click', () => {
+      animateRings = !animateRings;
+      playBtn.classList.toggle('active', animateRings);
+      playBtn.textContent = animateRings ? 'Anelli: ON' : 'Anelli: OFF';
+    });
+
+    const armedBtn = document.getElementById('btn-armed');
+    armedBtn.addEventListener('click', () => {
+      previewArmed = !previewArmed;
+      armedBtn.classList.toggle('active', previewArmed);
+    });
+
+    document.getElementById('btn-perfect').addEventListener('click', () => {
+      const { radius, items } = getShowcaseTargets();
+      items.forEach((it) => spawnTestHit(it, 'perfect', radius));
+    });
+
+    document.getElementById('btn-good').addEventListener('click', () => {
+      const { radius, items } = getShowcaseTargets();
+      items.forEach((it) => spawnTestHit(it, 'good', radius));
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const { radius, items } = getShowcaseTargets();
+      let closest = items[0];
+      let minDist = Infinity;
+      for (const it of items) {
+        const d = Math.hypot(px - it.x, py - it.y);
+        if (d < minDist) {
+          minDist = d;
+          closest = it;
+        }
+      }
+      if (minDist <= radius + 24) {
+        spawnTestHit(closest, e.shiftKey ? 'good' : 'perfect', radius);
+      }
+    });
+
+    // Copy JSON
+    const copyBtn = document.getElementById('btn-copy');
+    copyBtn.addEventListener('click', async () => {
+      const text = JSON.stringify(state, null, 2);
+      try {
+        await navigator.clipboard.writeText(text);
+        copyBtn.textContent = 'Copiato!';
+        setTimeout(() => {
+          copyBtn.textContent = 'Copia JSON parametri';
+        }, 1200);
+      } catch (_err) {
+        copyBtn.textContent = 'Seleziona il JSON qui sotto';
+      }
+    });
+
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+    syncUI();
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

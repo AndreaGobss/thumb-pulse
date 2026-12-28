@@ -28,8 +28,8 @@ export const MODES = {
     patterns: {
       // Alta alternanza SX/DX per un flusso rilassato e naturale
       alternationChance: 0.94,
-      doubleTapChance: 0.14,
-      swipeChance: 0.22,
+      doubleTapChance: 0.24,
+      swipeChance: 0.18,
       minSinglesBetweenDoubles: 3,
       doublePostDelayMultiplier: 1.2,
     },
@@ -77,8 +77,8 @@ export const MODES = {
     // Progressione a onde: build-up costante seguito da un breve respiro prima dell'onda successiva
     waves: {
       enabled: true,
-      buildUpDurationMs: 16000,
-      breatherDurationMs: 4000,
+      buildUpDurationMs: 18000,
+      breatherDurationMs: 3500,
       // Accelerazione progressiva dentro il build-up della singola onda
       intraWaveIntervalDeltaMs: -90,
       intraWaveApproachDeltaMs: -45,
@@ -89,15 +89,15 @@ export const MODES = {
       minSpawnIntervalMs: 380,
       minApproachTimeMs: 400,
       // Parametri della fase di respiro tra un'onda e la successiva
-      breatherIntervalMultiplier: 1.30,
-      breatherApproachBonusMs: 60,
-      disableDoublesInBreather: true,
+      breatherIntervalMultiplier: 1.25, 
+      breatherApproachBonusMs: 60,  
+      disableDoublesInBreather: true ,
       breatherSwipeMultiplier: 0.40,
       // Crescita graduale della densità di pattern speciali tra le onde
       waveDoubleChanceStep: 0.025,
-      maxDoubleTapChance: 0.46,
+      maxDoubleTapChance: 0.42,
       waveSwipeChanceStep: 0.025,
-      maxSwipeChance: 0.38,
+      maxSwipeChance: 0.34,
     },
   },
 };
@@ -239,8 +239,12 @@ export const CONFIG = {
     approachRing: 'rgba(248, 250, 252, 0.82)',
 
     perfectFeedback: '#34d399',
+    perfectFlash: '#fef3c7',
+    perfectRingSecondary: '#fde68a',
     goodFeedback: '#38bdf8',
+    goodFlash: '#7dd3fc',
     missFeedback: '#fb7185',
+    swipeTrailCore: '#fff7ed',
 
     hudPrimary: '#f8fafc',
     hudSecondary: 'rgba(248, 250, 252, 0.62)',
@@ -255,8 +259,10 @@ export const CONFIG = {
     waveAccent: 'rgba(248, 250, 252, 0.65)',
     breatherAccent: '#34d399',
 
-    // Tripletta RGB (senza alpha) usata dal glow di combo: l'alpha viene calcolata dal renderer
+    // Triplette RGB (senza alpha) usate da glow di combo e pulse perimetrale delle milestone
     comboGlowRgb: '250, 204, 21',
+    milestonePulseRgb: '250, 204, 21',
+    milestonePulseZenRgb: '125, 211, 252',
 
     // Token UI condivisi (applicati come CSS custom properties da ui.js)
     uiSurface: 'rgba(15, 20, 34, 0.84)',
@@ -297,16 +303,96 @@ export const CONFIG = {
       sizeMaxPx: 3.8,
       swipeConeDeg: 50, // apertura del cono centrato sulla direzione reale del flick
     },
-    // Testo floating PERFECT / GOOD / MISS vicino al colpo
+    // Testo floating minimale PERFECT / GOOD (~250 ms) e MISS vicino al colpo
     floatingText: {
       enabled: true,
       showMiss: true,
-      fontSizePx: 13,
+      fontSizePx: 12,
+      perfectFontSizePx: 13,
+      goodFontSizePx: 11,
+      durationMs: 250,
+      risePx: 20,
+      perfectPopScale: 1.14,
+      goodAlpha: 0.78,
     },
     // Micro-flash cromatico pulito sul cerchio colpito (alternativa/complemento al testo)
     colorFlash: {
       enabled: true,
       alpha: 0.45,
+    },
+    // Differenziazione visiva netta tra Perfect (secco, doppio anello, vivo) e Good (morbido)
+    feedback: {
+      perfect: {
+        ringExpandScale: 1.28,
+        ringDurationMs: 330,
+        ringLineWidth: 4.8,
+        doubleRing: true,
+        secondaryRingDelayMs: 42,
+        secondaryRingExpandScale: 0.92,
+        flashAlpha: 0.62,
+        flashDurationMs: 185,
+        // Piccolo burst cromatico a micro-raggi attorno al punto d'impatto
+        burstEnabled: true,
+        burstSpokes: 6,
+        burstLengthRatio: 0.72,
+        burstDurationMs: 205,
+        particleCount: 9,
+        particleDistanceMul: 1.16,
+        particleSizeMul: 1.15,
+      },
+      good: {
+        ringExpandScale: 0.88,
+        ringDurationMs: 285,
+        ringLineWidth: 3.0,
+        doubleRing: false,
+        flashAlpha: 0.26,
+        flashDurationMs: 165,
+        burstEnabled: false,
+        particleCount: 5,
+        particleDistanceMul: 0.76,
+        particleSizeMul: 0.85,
+      },
+    },
+    // Micro-hitstop esclusivamente visivo sulla progressione degli anelli / frame d'impatto.
+    // Non congela mai input.js né il clock virtuale del game loop.
+    hitstop: {
+      enabled: true,
+      doubleMs: 26, // attivo sui double-tap confermati
+      perfectMs: 0, // 0 di default per non rendere i Perfect singoli troppo permissivi
+      timeScale: 0, // 0 = freeze visivo puro, es. 0.15 = rallentamento leggero
+      recoverMs: 36, // breve riallineamento fluido degli anelli al termine dell'hitstop
+      freezeImpactEffects: true,
+      // Moltiplicatore per modalità: 0 ms in Zen di default, 1.0 in Arcade
+      modeScale: {
+        zen: 0,
+        arcade: 1,
+      },
+    },
+    // Scia direzionale fluida lungo il vettore reale dello swipe confermato
+    swipeTrail: {
+      enabled: true,
+      durationMs: 145, // dissolvenza rapida (120–160 ms)
+      segments: 4, // segmenti interpolati lungo il vettore del flick (3–5)
+      minLengthRatio: 1.45,
+      maxLengthRatio: 2.75,
+      headWidthPx: 7.5,
+      tailWidthPx: 1.5,
+      perfectWidthBoost: 1.18,
+      perfectCoreHighlight: true,
+    },
+    // Milestone discrete di combo: pulse sui bordi esterni (mai sulla comfort zone) + bump HUD
+    milestones: {
+      enabled: true,
+      thresholds: [25, 50, 100, 150],
+      borderPulseDurationMs: 420,
+      borderPulseMaxAlpha: 0.55, 
+      comboBumpScale: 0.24, 
+      comboBumpDurationMs: 320,
+      // Intensità visiva differenziata: più morbida e discreta in Zen rispetto ad Arcade
+      modeIntensity: {
+        zen: 0.45,
+        arcade: 1.0,
+      },
     },
     // Alone sottile ai bordi quando la combo supera la soglia
     comboGlow: {
@@ -398,6 +484,29 @@ export const CONFIG = {
       endHz: 85,
       decayMs: 200,
       lowpassHz: 500,
+    },
+
+    // "Creamy Bloom" su scala pentatonica calda (C4–C5): sub-bloom profondo + 2 note sine morbide
+    milestone: {
+      enabled: true,
+      // Pentatonica maggiore calda un'ottava sotto (Do4, Re4, Mi4, Sol4, La4, Do5)
+      pentatonicHz: [261.63, 293.66, 329.63, 392.0, 440.0, 523.25],
+      noteStepMs: 58,
+      noteAttackMs: 14,
+      noteDecayMs: 340,
+      lowpassHz: 1150,
+      zenLowpassHz: 880,
+      volume: 0.34,
+      // Morbido sub-bloom tattile sotto le note (dry, coerente col thock del click)
+      subBloomHz: 118,
+      subBloomEndHz: 88,
+      subBloomDecayMs: 260,
+      subBloomGain: 0.24,
+      modeVolumeScale: {
+        zen: 0.62,
+        arcade: 1.0,
+      },
+      delaySend: 0.28,
     },
   },
 

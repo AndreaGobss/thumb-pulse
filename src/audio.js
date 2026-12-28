@@ -504,6 +504,101 @@ export function createAudio(initialSettings = {}) {
     });
   }
 
+  /**
+   * "Creamy Bloom" al raggiungimento di una milestone di combo:
+   * un sub-bloom morbido e profondo (dry) + un intervallo caldo a 2 note sine (stile marimba/kalimba
+   * filtrata su scala pentatonica) coerente col timbro cremoso del click e col vibe neon/chill.
+   * @param {{index?: number, modeId?: string}} [options]
+   */
+  function playComboMilestone({ index = 0, modeId = 'arcade' } = {}) {
+    const m = cfg.milestone;
+    if (!m || !m.enabled || !canPlay()) return;
+
+    const scale = m.pentatonicHz;
+    if (!Array.isArray(scale) || scale.length < 4) return;
+
+    const modeVol = m.modeVolumeScale?.[modeId] ?? 1;
+    const peakGain = m.volume * modeVol;
+    if (peakGain <= 0.001) return;
+
+    const isZen = modeId === 'zen';
+    master.gain.value = masterVolume;
+
+    const start = ctx.currentTime + 0.006;
+
+    // 1. Sub-bloom caldo e avvolgente (dry, fuori dal delay per restare pulito)
+    const subPeak = (m.subBloomGain || 0) * modeVol;
+    if (subPeak > 0.001) {
+      const subOsc = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      const subDecay = (m.subBloomDecayMs || 260) / 1000;
+
+      subOsc.type = 'sine';
+      subOsc.frequency.setValueAtTime(m.subBloomHz || 118, start);
+      subOsc.frequency.exponentialRampToValueAtTime(m.subBloomEndHz || 88, start + subDecay);
+
+      subGain.gain.setValueAtTime(SILENT_FLOOR, start);
+      subGain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, subPeak), start + 0.018);
+      subGain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, start + subDecay);
+
+      subOsc.connect(subGain);
+      subGain.connect(master);
+
+      subOsc.start(start);
+      subOsc.stop(start + subDecay + 0.03);
+    }
+
+    // 2. Intervallo caldo a 2 note sine su scala pentatonica (es. quinta/quarta aperta, zero asprezza)
+    const pairs = [
+      [0, 3], // Do4 -> Sol4
+      [1, 4], // Re4 -> La4
+      [2, 5], // Mi4 -> Do5
+      [3, 5], // Sol4 -> Do5
+    ];
+    const [i0, i1] = pairs[Math.min(pairs.length - 1, Math.max(0, index))];
+    const noteFreqs = [
+      scale[Math.min(scale.length - 1, i0)],
+      scale[Math.min(scale.length - 1, i1)],
+    ];
+
+    const stepSec = (m.noteStepMs || 58) / 1000;
+    const attackSec = (m.noteAttackMs || 14) / 1000;
+    const decaySec = (m.noteDecayMs || 340) / 1000;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = isZen ? m.zenLowpassHz || 880 : m.lowpassHz || 1150;
+    filter.connect(master);
+
+    if (delayInput && m.delaySend > 0) {
+      const sendGain = ctx.createGain();
+      sendGain.gain.value = m.delaySend * (isZen ? 0.8 : 1);
+      filter.connect(sendGain);
+      sendGain.connect(delayInput);
+    }
+
+    noteFreqs.forEach((freq, notePos) => {
+      const t0 = start + notePos * stepSec;
+      const noteGain = peakGain * (notePos === 0 ? 0.86 : 1.0);
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+
+      gain.gain.setValueAtTime(SILENT_FLOOR, t0);
+      gain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, noteGain), t0 + attackSec);
+      gain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, t0 + decaySec);
+
+      osc.connect(gain);
+      gain.connect(filter);
+
+      osc.start(t0);
+      osc.stop(t0 + decaySec + 0.03);
+    });
+  }
+
   /** Cue discendente morbido al Game Over (Arcade). */
   function playGameOver() {
     resetTier();
@@ -551,6 +646,7 @@ export function createAudio(initialSettings = {}) {
     playArm,
     playMiss,
     playUiTick,
+    playComboMilestone,
     playGameOver,
     setEnabled,
     setMasterVolume,
