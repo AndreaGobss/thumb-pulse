@@ -2,6 +2,7 @@ import { createAudio } from './audio.js';
 import { CONFIG } from './config.js';
 import { createEffects } from './effects.js';
 import { createGameLoop } from './game-loop.js';
+import { createHud } from './hud.js';
 import { createInput } from './input.js';
 import { createPatternGenerator } from './patterns.js';
 import { createRenderer } from './renderer.js';
@@ -37,7 +38,8 @@ function bootstrap() {
   const initialStats = storage.getStats();
 
   const effects = createEffects();
-  const renderer = createRenderer(canvas, { effects });
+  const hud = createHud();
+  const renderer = createRenderer(canvas, { effects, hud });
   const patternGenerator = createPatternGenerator(initialSettings.lastMode);
   const audio = createAudio(initialSettings);
 

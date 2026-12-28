@@ -1,6 +1,11 @@
 /**
- * Unica fonte di verità per tutti i parametri di ThumbPulse:
- * modalità, rendering, comfort zone, dimensioni, timing, scoring, audio, vibrazione e persistenza.
+ * Unica fonte di verità per tutti i parametri di ThumbPulse.
+ *
+ * Struttura:
+ * - `MODES`: preset completi per modalità (`zen` / `arcade`) usati dalle partite attive
+ *   per timing, pattern, combo, energia (HP) e onde.
+ * - `CONFIG`: parametri condivisi/trasversali (rendering, comfort zone, target, swipe,
+ *   scoring, colori + token UI, juice, audio, haptics, persistenza) e fallback sicuri.
  */
 
 export const MODES = {
@@ -13,25 +18,25 @@ export const MODES = {
     combo: {
       // In Zen un miss riduce la combo dolcemente invece di azzerarla di colpo
       missMode: 'soft',
-      keepRatio: 0.5,
-      minLoss: 2,
+      keepRatio: 0.5, // frazione massima conservata su miss
+      minLoss: 2, // perdita minima garantita se combo > 0
     },
     timing: {
-      approachTimeMs: 760,
-      spawnIntervalMs: 880,
-      initialDelayMs: 750,
-      perfectWindowMs: 95,
-      goodWindowMs: 240,
-      missWindowMs: 290,
-      doubleTapToleranceMs: 125,
+      approachTimeMs: 760, // durata chiusura dell'anello di approccio (ms)
+      spawnIntervalMs: 880, // intervallo base tra uno spawn e il successivo (ms)
+      initialDelayMs: 750, // attesa prima del primo target a inizio partita (ms)
+      perfectWindowMs: 95, // tolleranza ±ms attorno a hitTime per PERFECT
+      goodWindowMs: 240, // tolleranza ±ms attorno a hitTime per GOOD
+      missWindowMs: 290, // ritardo oltre hitTime dopo il quale il target scade in MISS (ms)
+      doubleTapToleranceMs: 125, // delta massimo tra primo e secondo pollice in un double-tap (ms)
     },
     patterns: {
       // Alta alternanza SX/DX per un flusso rilassato e naturale
       alternationChance: 0.94,
       doubleTapChance: 0.24,
       swipeChance: 0.18,
-      minSinglesBetweenDoubles: 3,
-      doublePostDelayMultiplier: 1.2,
+      minSinglesBetweenDoubles: 3, // minimo di target singoli tra due double-tap
+      doublePostDelayMultiplier: 1.2, // moltiplicatore pausa extra dopo una coppia double-tap
     },
     waves: null,
   },
@@ -49,32 +54,32 @@ export const MODES = {
       doubleMissDamage: 26,
       perfectHeal: 4,
       goodHeal: 1.5,
-      doubleHealBonus: 1.25,
-      swipeHealBonus: 1.15,
-      lowThreshold: 30,
+      doubleHealBonus: 1.25, // moltiplicatore cura su double-tap riuscito
+      swipeHealBonus: 1.15, // moltiplicatore cura su swipe riuscito
+      lowThreshold: 30, // soglia HP sotto cui la barra diventa rossa e pulsa
     },
     combo: {
-      missMode: 'reset',
+      missMode: 'reset', // in Arcade ogni miss azzera la combo
       keepRatio: 0,
       minLoss: 0,
     },
     timing: {
-      approachTimeMs: 640,
-      spawnIntervalMs: 760,
-      initialDelayMs: 650,
-      perfectWindowMs: 70,
-      goodWindowMs: 185,
-      missWindowMs: 235,
-      doubleTapToleranceMs: 95,
+      approachTimeMs: 640, // durata iniziale anello di approccio (accelerata dalle onde)
+      spawnIntervalMs: 760, // cadenza iniziale di spawn (accelerata dalle onde)
+      initialDelayMs: 650, // attesa prima del primo target a inizio partita (ms)
+      perfectWindowMs: 70, // tolleranza ±ms per PERFECT
+      goodWindowMs: 185, // tolleranza ±ms per GOOD
+      missWindowMs: 235, // ritardo massimo oltre hitTime prima del MISS (ms)
+      doubleTapToleranceMs: 95, // delta massimo tra i due pollici per chiudere un double-tap (ms)
     },
     patterns: {
       alternationChance: 0.8,
-      doubleTapChance: 0.34,
-      swipeChance: 0.26,
+      doubleTapChance: 0.34, // probabilità base di double-tap (cresce con le onde)
+      swipeChance: 0.26, // probabilità base di swipe (cresce con le onde)
       minSinglesBetweenDoubles: 1,
       doublePostDelayMultiplier: 1.12,
     },
-    // Progressione a onde: build-up costante seguito da un breve respiro prima dell'onda successiva
+    // Progressione a onde (ciclo = buildUpDurationMs + breatherDurationMs, funzione pura di gameTimeMs)
     waves: {
       enabled: true,
       buildUpDurationMs: 18000,
@@ -89,9 +94,9 @@ export const MODES = {
       minSpawnIntervalMs: 380,
       minApproachTimeMs: 400,
       // Parametri della fase di respiro tra un'onda e la successiva
-      breatherIntervalMultiplier: 1.25, 
-      breatherApproachBonusMs: 60,  
-      disableDoublesInBreather: true ,
+      breatherIntervalMultiplier: 1.25,
+      breatherApproachBonusMs: 60,
+      disableDoublesInBreather: true,
       breatherSwipeMultiplier: 0.40,
       // Crescita graduale della densità di pattern speciali tra le onde
       waveDoubleChanceStep: 0.025,
@@ -103,11 +108,12 @@ export const MODES = {
 };
 
 export const CONFIG = {
+  // Alias comodo verso i preset di modalità (i moduli importano direttamente MODES)
   modes: MODES,
 
   storage: {
-    key: 'thumbpulse.state.v1',
-    legacyMutedKey: 'thumbpulse.muted',
+    key: 'thumbpulse.state.v1', // chiave unica letta/scritta solo da src/storage.js
+    legacyMutedKey: 'thumbpulse.muted', // vecchia chiave migrata in lettura se presente
     defaultMode: 'zen',
   },
 
@@ -115,23 +121,23 @@ export const CONFIG = {
     // Limite superiore al DPR per mantenere 60 fps stabili su display ad altissima densità
     maxDpr: 2,
     showComfortZoneGuide: true,
-    hudTopOffsetPx: 18,
-    hudHorizontalPaddingPx: 20,
+    hudTopOffsetPx: 18, // margine verticale HUD sotto safe-area-inset-top (CSS px)
+    hudHorizontalPaddingPx: 20, // margine laterale di Score e Combo (CSS px)
     // Barra energia Arcade e badge onda posizionati sotto Score/Combo, ben sopra la comfort zone
     healthBarOffsetY: 56,
     healthBarWidthRatio: 0.54,
     healthBarMaxWidthPx: 220,
     healthBarHeightPx: 7,
-    healthEasePerSecond: 10,
+    healthEasePerSecond: 10, // velocità di interpolazione fluida della barra energia
   },
 
   loop: {
-    // Clamp massimo per dt (secondi) per evitare salti dopo cambio tab o notifiche
+    // Clamp massimo per dt (secondi): l'eventuale scarto soppresso viene sommato a clockOffsetMs
     maxDtSeconds: 0.05,
     // Micro-countdown al Resume (ms). Impostare a 0 per ripartire istantaneamente.
     resumeCountdownMs: 900,
     resumeCountdownSteps: 3,
-    // Mette automaticamente in pausa se l'app/tab va in background durante il gioco
+    // Mette automaticamente in pausa se l'app/tab va in background durante playing o countdown
     autoPauseOnBackground: true,
   },
 
@@ -139,9 +145,9 @@ export const CONFIG = {
   comfortZone: {
     top: 0.35, // 35% dall'alto
     bottom: 0.80, // 80% dall'alto
-    marginX: 0.11, // 11% di margine sinistro e destro (range target 10–12%)
+    marginX: 0.11, // 11% di margine sinistro e destro (anche limite esterno del pulse milestone)
     centerGapX: 0.14, // fascia centrale libera per separare pollice SX e pollice DX
-    minDistanceFromPrevNormalized: 0.14, // evita spawn sovrapposti al target precedente
+    minDistanceFromPrevNormalized: 0.14, // evita spawn sovrapposti al target precedente sullo stesso lato
     doubleTapMaxVerticalDelta: 0.18, // massima differenza verticale tra i due nodi di un double-tap
   },
 
@@ -150,7 +156,7 @@ export const CONFIG = {
     radiusRatio: 0.095,
     minRadiusPx: 32,
     maxRadiusPx: 46,
-    // Tolleranza spaziale extra attorno al cerchio per compensare l'impronta del pollice
+    // Tolleranza spaziale extra attorno al cerchio (CSS px) per compensare l'impronta del pollice
     hitSlopPx: 14,
     // Scala iniziale dell'anello di approccio rispetto al raggio del target
     approachStartScale: 2.35,
@@ -159,24 +165,15 @@ export const CONFIG = {
     doubleLinkLineWidth: 3,
   },
 
-  // Valori di riferimento base (le partite attive leggono il preset da MODES[modeId])
+  // Fallback per il renderer se un target fosse privo di approachTimeMs proprio.
+  // Tutti i timing di partita vivono in MODES[modeId].timing.
   timing: {
     approachTimeMs: 650,
-    spawnIntervalMs: 800,
-    initialDelayMs: 650,
-    perfectWindowMs: 75,
-    goodWindowMs: 200,
-    missWindowMs: 250,
-    doubleTapToleranceMs: 100,
   },
 
+  // Parametro trasversale ai pattern (tutte le probabilità/delay per modalità vivono in MODES[modeId].patterns)
   patterns: {
-    alternationChance: 0.85,
-    maxConsecutiveSameSide: 3,
-    doubleTapChance: 0.3,
-    swipeChance: 0.3,
-    minSinglesBetweenDoubles: 1,
-    doublePostDelayMultiplier: 1.15,
+    maxConsecutiveSameSide: 3, // tetto massimo di target singoli consecutivi sullo stesso pollice
   },
 
   // Parametri di riconoscimento e resa visiva per i target swipe direzionali
@@ -202,12 +199,13 @@ export const CONFIG = {
     swipeBonusMultiplier: 1.25,
   },
 
+  // Durate e spostamenti base usati dagli effetti non specializzati per grado (linkFlash, arm, miss, damage)
   effects: {
-    hitPulseDurationMs: 280,
-    missFadeDurationMs: 320,
-    judgmentDurationMs: 420,
-    judgmentRisePx: 26,
-    damageFlashDurationMs: 260,
+    hitPulseDurationMs: 280, // usato da linkFlash, arm (*0.7) e come fallback flash (*0.75)
+    missFadeDurationMs: 320, // durata anello rosso su miss
+    judgmentDurationMs: 420, // durata label MISS (le label PERFECT/GOOD usano juice.floatingText.durationMs)
+    judgmentRisePx: 26, // salita label MISS in CSS px
+    damageFlashDurationMs: 260, // durata micro-vignetta rossa su danno Arcade
   },
 
   colors: {
@@ -287,7 +285,7 @@ export const CONFIG = {
       cycles: 1.25,
       damping: 3,
     },
-    // Anello d'onda che si espande e sfuma
+    // Anello d'onda base (fallback se juice.feedback[grade] non specifica override)
     wave: {
       expandScale: 1.1,
       durationMs: 340,
@@ -295,7 +293,7 @@ export const CONFIG = {
     // Particelle leggere: burst radiale su tap/double, cono lungo il flick sugli swipe
     particles: {
       enabled: true,
-      count: 7, // consigliato 6-8
+      count: 7, // conteggio base di fallback (override per grado in juice.feedback[grade].particleCount)
       durationMs: 420,
       distanceMinPx: 26,
       distanceMaxPx: 62,
@@ -307,7 +305,7 @@ export const CONFIG = {
     floatingText: {
       enabled: true,
       showMiss: true,
-      fontSizePx: 12,
+      fontSizePx: 12, // usato per MISS e come fallback per PERFECT/GOOD
       perfectFontSizePx: 13,
       goodFontSizePx: 11,
       durationMs: 250,
@@ -315,7 +313,7 @@ export const CONFIG = {
       perfectPopScale: 1.14,
       goodAlpha: 0.78,
     },
-    // Micro-flash cromatico pulito sul cerchio colpito (alternativa/complemento al testo)
+    // Micro-flash cromatico pulito sul cerchio colpito (alpha usato come fallback di juice.feedback[grade].flashAlpha)
     colorFlash: {
       enabled: true,
       alpha: 0.45,
@@ -436,7 +434,7 @@ export const CONFIG = {
       pitchJitterPct: 4,
     },
 
-    // Moltiplicatori di guadagno per tipo di azione
+    // Moltiplicatori di guadagno per tipo di azione (0 disattiva il singolo layer, es. whoosh)
     volumes: {
       tapPerfect: 1.0,
       tapGood: 0.80,
@@ -510,6 +508,8 @@ export const CONFIG = {
     },
   },
 
+  // Feedback aptico tramite navigator.vibrate (protetto da feature-check; assente su iOS Safari).
+  // Durate singole o pattern [vibra, pausa, vibra] in ms.
   haptics: {
     enabled: true,
     hitDurationMs: 6,
