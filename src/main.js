@@ -1,5 +1,6 @@
 import { createAudio } from './audio.js';
 import { CONFIG } from './config.js';
+import { createEffects } from './effects.js';
 import { createGameLoop } from './game-loop.js';
 import { createInput } from './input.js';
 import { createPatternGenerator } from './patterns.js';
@@ -35,7 +36,8 @@ function bootstrap() {
   const initialSettings = storage.getSettings();
   const initialStats = storage.getStats();
 
-  const renderer = createRenderer(canvas);
+  const effects = createEffects();
+  const renderer = createRenderer(canvas, { effects });
   const patternGenerator = createPatternGenerator(initialSettings.lastMode);
   const audio = createAudio(initialSettings);
 
@@ -45,6 +47,7 @@ function bootstrap() {
     renderer,
     patternGenerator,
     audio,
+    effects,
     initialModeId: initialSettings.lastMode,
     initialHapticsEnabled: initialSettings.hapticsEnabled,
     onPhaseChange(snapshot) {
