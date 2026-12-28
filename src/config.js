@@ -38,6 +38,22 @@ export const MODES = {
       minSinglesBetweenDoubles: 3, // minimo di target singoli tra due double-tap
       doublePostDelayMultiplier: 1.2, // moltiplicatore pausa extra dopo una coppia double-tap
     },
+    burst: {
+      enabled: true,
+      chance: 0.16, // probabilità moderata per mantenere il flusso Zen arioso ma percepibile
+      minNodes: 3,
+      maxNodes: 4,
+      // Cadenza fluida per una strisciata naturale del pollice (non lenta)
+      spacingMs: 80,
+      arcSpanRatio: 0.42, // estensione morbida dell'arco nella comfort zone
+      dragRadiusMultiplier: 1.8, // hit-test generoso durante il trascinamento continuo
+      dragEarlyWindowMs: 280, // finestra anticipata permissiva per sweep fluidi e naturali
+      maxDamagePerChainArcade: null,
+      disableInBreather: false,
+      minPatternsBetweenBursts: 3,
+      maxPatternsBetweenBursts: 20, // evita lunghi tratti senza alcun burst in Zen
+      postChainDelayMultiplier: 1.25,
+    },
     waves: null,
   },
 
@@ -52,10 +68,14 @@ export const MODES = {
       missDamage: 22,
       // Una coppia double-tap mancata infligge un solo danno leggermente più alto
       doubleMissDamage: 26,
+      // Danno per singolo nodo burst mancato (limitato per catena da maxDamagePerChainArcade)
+      burstNodeMissDamage: 10,
       perfectHeal: 4,
       goodHeal: 1.5,
       doubleHealBonus: 1.25, // moltiplicatore cura su double-tap riuscito
       swipeHealBonus: 1.15, // moltiplicatore cura su swipe riuscito
+      burstNodeHealRatio: 0.45, // cura leggera per singolo nodo burst
+      burstCompleteHealBonus: 4.5, // bonus cura al completamento perfetto (0 miss) della catena
       lowThreshold: 30, // soglia HP sotto cui la barra diventa rossa e pulsa
     },
     combo: {
@@ -78,6 +98,23 @@ export const MODES = {
       swipeChance: 0.26, // probabilità base di swipe (cresce con le onde)
       minSinglesBetweenDoubles: 1,
       doublePostDelayMultiplier: 1.12,
+    },
+    burst: {
+      enabled: true,
+      chance: 0.14, // probabilità base di burst-arc nelle onde di build-up
+      minNodes: 3,
+      maxNodes: 5,
+      // Cadenza scattante: 3-5 nodi in un unico sweep rapido e soddisfacente (~160-320 ms)
+      spacingMs: 100,
+      arcSpanRatio: 0.42, // estensione ergonomica lungo il movimento naturale del pollice
+      dragRadiusMultiplier: 1.85, // moltiplicatore raggio di hit durante pointermove
+      dragEarlyWindowMs: 210,
+      // Cap massimo al danno HP cumulativo dai miss della stessa catena
+      maxDamagePerChainArcade: 28,
+      disableInBreather: true,
+      minPatternsBetweenBursts: 2,
+      maxPatternsBetweenBursts: 6, // garantisce presenza regolare nelle onde di build-up
+      postChainDelayMultiplier: 1.15,
     },
     // Progressione a onde (ciclo = buildUpDurationMs + breatherDurationMs, funzione pura di gameTimeMs)
     waves: {
@@ -103,6 +140,11 @@ export const MODES = {
       maxDoubleTapChance: 0.42,
       waveSwipeChanceStep: 0.025,
       maxSwipeChance: 0.34,
+      waveBurstChanceStep: 0.02,
+      maxBurstChance: 0.18,
+      // Leggera compressione dello spacing dei burst nelle onde avanzate (mai illeggibile)
+      waveBurstSpacingStepMs: -4,
+      minBurstSpacingMs: 68,
     },
   },
 };
@@ -160,9 +202,27 @@ export const CONFIG = {
     hitSlopPx: 14,
     // Scala iniziale dell'anello di approccio rispetto al raggio del target
     approachStartScale: 2.35,
-    approachRingLineWidth: 3.5,
-    targetBorderWidth: 3,
+    approachRingLineWidth: 2,
+    targetBorderWidth: 2.75,
     doubleLinkLineWidth: 3,
+    // Stile visivo tarato dal Target Lab (unica fonte di verità in config.js)
+    style: {
+      fillStyle: 'radial-rim', // 'flat' | 'radial-center' | 'radial-rim' | 'soft-glass'
+      fillAlpha: 0.26,
+      innerRing: false,
+      innerRingRatio: 0.76,
+      innerRingAlpha: 0.36,
+      glowBlurPx: 20,
+      glowAlpha: 0.5,
+      specularAlpha: 0,
+      approachStyle: 'soft-glow', // 'solid' | 'fading' | 'soft-glow' | 'segmented'
+      approachAlpha: 0.66,
+      coreStyle: 'dot', // 'dot' | 'ring' | 'double-dot' | 'hollow'
+      coreSizePx: 2.5,
+      cardinalTicks: false,
+      swipeStyle: 'minimal-chevron', // 'classic' | 'minimal-chevron' | 'detached-arc'
+      linkStyle: 'gradient', // 'solid' | 'gradient' | 'dashed'
+    },
   },
 
   // Fallback per il renderer se un target fosse privo di approachTimeMs proprio.
@@ -190,6 +250,45 @@ export const CONFIG = {
     tailLengthRatio: 1.05,
   },
 
+  // Parametri condivisi e fallback per le catene burst-arc (i preset per modalità vivono in MODES[modeId].burst)
+  burst: {
+    enabled: true,
+    chance: 0.15,
+    minNodes: 3,
+    maxNodes: 5,
+    spacingMs: 85, // intervallo di base tra nodi consecutivi (ms)
+    arcSpanRatio: 0.52, // frazione della comfort zone coperta dall'arco
+    arcCurveBendRatio: 0.42, // curvatura ergonomica verso l'arco naturale del pollice (0 = retta)
+    minNodeSpacingNormalized: 0.075, // distanza normalizzata minima garantita tra nodi adiacenti
+    dragRadiusMultiplier: 1.65, // moltiplicatore raggio di hit durante pointermove
+    dragEarlyWindowMs: 215, // margine anticipato (ms) per colpire nodi in drag continuo
+    maxDamagePerChainArcade: 28,
+    disableInBreather: true,
+    minPatternsBetweenBursts: 3,
+    maxPatternsBetweenBursts: 8,
+    postChainDelayMultiplier: 1.18,
+    // Resa visiva nodi e arco di collegamento (tarata dal Target Lab)
+    nodeRadiusScale: 0.86, // fallback / scala base coda
+    tailShape: 'concave', // 'circle' | 'concave' | 'teardrop' | 'chevron-disc'
+    shapeScope: 'tail-only', // 'tail-only' (solo dal 2° nodo) | 'all'
+    concaveDepth: 0.44, // profondità della rientranza concava sul retro del nodo (0..0.8)
+    concaveSmooth: false, // false = punte nette sulla rientranza, true = raccordo morbido
+    headStyle: 'launch-arrow', // 'launch-arrow' | 'ring-pulse' | 'beacon' | 'numbered'
+    trackStyle: 'animated-flow', // 'animated-flow' | 'tapered' | 'dashed-flow' | 'ribbon'
+    headScale: 1.11, // scala del nodo Start (1°) rispetto al raggio target
+    tailScale: 0.86, // scala iniziale dei nodi in coda
+    taper: 0.20, // decrescita progressiva dei nodi lungo la coda
+    arcTrackLineWidth: 7.5,
+    arcCoreLineWidth: 2.4,
+    flowSpeed: 1.3, // velocità dell'impulso luminoso che scorre lungo l'arco
+    chevrons: true, // micro-chevron direzionali lungo i segmenti dell'arco
+    activeHaloScale: 1.2,
+    queuedNodeAlpha: 0.71,
+    // Durate effetti specifici della catena
+    linkTrailDurationMs: 240,
+    completePulseDurationMs: 360,
+  },
+
   scoring: {
     perfectPoints: 100,
     goodPoints: 50,
@@ -197,6 +296,9 @@ export const CONFIG = {
     doubleTapBonusMultiplier: 1.5,
     // Moltiplicatore extra per uno swipe direzionale chiuso correttamente
     swipeBonusMultiplier: 1.25,
+    // Frazione punteggio per singolo nodo burst + bonus al completamento senza miss
+    burstNodePointsRatio: 0.55,
+    burstChainCompleteBonusPerNode: 45,
   },
 
   // Durate e spostamenti base usati dagli effetti non specializzati per grado (linkFlash, arm, miss, damage)
@@ -206,73 +308,6 @@ export const CONFIG = {
     judgmentDurationMs: 420, // durata label MISS (le label PERFECT/GOOD usano juice.floatingText.durationMs)
     judgmentRisePx: 26, // salita label MISS in CSS px
     damageFlashDurationMs: 260, // durata micro-vignetta rossa su danno Arcade
-  },
-
-  colors: {
-    background: '#0b0e17',
-    backgroundGlow: '#131a2b',
-    comfortZoneStroke: 'rgba(255, 255, 255, 0.06)',
-    comfortZoneDivider: 'rgba(255, 255, 255, 0.04)',
-
-    // Colori distinti per lato SX, lato DX e coppia double-tap
-    leftFill: 'rgba(56, 189, 248, 0.22)',
-    leftStroke: '#38bdf8',
-    rightFill: 'rgba(244, 114, 182, 0.22)',
-    rightStroke: '#f472b6',
-
-    doubleFill: 'rgba(167, 139, 250, 0.24)',
-    doubleStroke: '#a78bfa',
-    doubleLink: 'rgba(167, 139, 250, 0.45)',
-    doubleLinkArmed: 'rgba(250, 204, 21, 0.85)',
-
-    armedFill: 'rgba(250, 204, 21, 0.32)',
-    armedStroke: '#facc15',
-
-    swipeFill: 'rgba(251, 146, 60, 0.24)',
-    swipeStroke: '#fb923c',
-    swipeTrackingFill: 'rgba(251, 146, 60, 0.42)',
-    swipeTrackingStroke: '#fdba74',
-    swipeTail: 'rgba(251, 146, 60, 0.78)',
-
-    approachRing: 'rgba(248, 250, 252, 0.82)',
-
-    perfectFeedback: '#34d399',
-    perfectFlash: '#fef3c7',
-    perfectRingSecondary: '#fde68a',
-    goodFeedback: '#38bdf8',
-    goodFlash: '#7dd3fc',
-    missFeedback: '#fb7185',
-    swipeTrailCore: '#fff7ed',
-
-    hudPrimary: '#f8fafc',
-    hudSecondary: 'rgba(248, 250, 252, 0.62)',
-    hudComboAccent: '#facc15',
-
-    // Barra energia e indicatore onda in Arcade
-    healthHigh: '#34d399',
-    healthMid: '#facc15',
-    healthLow: '#fb7185',
-    healthTrack: 'rgba(255, 255, 255, 0.11)',
-    damageFlashRgb: '251, 113, 133',
-    waveAccent: 'rgba(248, 250, 252, 0.65)',
-    breatherAccent: '#34d399',
-
-    // Triplette RGB (senza alpha) usate da glow di combo e pulse perimetrale delle milestone
-    comboGlowRgb: '250, 204, 21',
-    milestonePulseRgb: '250, 204, 21',
-    milestonePulseZenRgb: '125, 211, 252',
-
-    // Token UI condivisi (applicati come CSS custom properties da ui.js)
-    uiSurface: 'rgba(15, 20, 34, 0.84)',
-    uiScrim: 'rgba(8, 11, 19, 0.72)',
-    uiBorder: 'rgba(255, 255, 255, 0.1)',
-    uiAccent: '#38bdf8',
-    uiAccentSecondary: '#a78bfa',
-    uiDanger: '#fb7185',
-    uiSuccess: '#34d399',
-    uiGold: '#facc15',
-    pauseButtonBg: 'rgba(255, 255, 255, 0.08)',
-    pauseButtonIcon: 'rgba(248, 250, 252, 0.78)',
   },
 
   // Juice visivo: tutto disattivabile/regolabile da qui
@@ -403,11 +438,12 @@ export const CONFIG = {
       easePerSecond: 4, // velocità con cui il glow sale/scende
       innerRadiusRatio: 0.5, // raggio interno (rispetto al lato corto) dove l'alone è trasparente
     },
-    // Screen shake leggero, solo su double-tap e/o swipe
+    // Screen shake leggero, solo su double-tap, swipe e chiusura burst completa
     shake: {
       enabled: true,
       onDouble: true,
       onSwipe: true,
+      onBurstComplete: true,
       intensityPx: 10,
       durationMs: 150,
       frequencyHz: 28,
@@ -440,6 +476,8 @@ export const CONFIG = {
       tapGood: 0.80,
       double: 0.92,
       swipe: 0.95,
+      burstNode: 0.84,
+      burstChime: 0.38,
       whoosh: 0,
       arm: 0.35,
       miss: 0.22,
@@ -484,6 +522,30 @@ export const CONFIG = {
       lowpassHz: 500,
     },
 
+    // Burst-arc: click ascendente + armonica pentatonica (C5–C6) e chime finale morbido
+    burst: {
+      // Scala pentatonica maggiore (Do5, Re5, Mi5, Sol5, La5, Do6) per progressione luminosa
+      pentatonicHz: [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5],
+      minStepSeparationSec: 0.032, // evita che due nodi colpiti quasi insieme si schiaccino nello stesso campione
+      clickPitchStart: 0.98,
+      clickPitchStep: 0.075,
+      toneGain: 0.26,
+      toneAttackMs: 6,
+      toneDecayMs: 145,
+      toneLowpassHz: 1950,
+      delaySend: 0.22,
+      // Chime di chiusura catena (intervallo di quinta/ottava morbido)
+      chimeStepMs: 42,
+      chimeAttackMs: 10,
+      chimeDecayMs: 280,
+      chimeLowpassHz: 1750,
+      zenChimeLowpassHz: 1300,
+      modeChimeScale: {
+        zen: 0.72,
+        arcade: 1.0,
+      },
+    },
+
     // "Creamy Bloom" su scala pentatonica calda (C4–C5): sub-bloom profondo + 2 note sine morbide
     milestone: {
       enabled: true,
@@ -515,7 +577,88 @@ export const CONFIG = {
     hitDurationMs: 6,
     doubleHitDurationMs: [5, 18, 5],
     swipeHitDurationMs: [5, 14, 5],
+    burstNodeDurationMs: 4,
+    burstCompleteDurationMs: [5, 14, 7],
     missDurationMs: 6,
     gameOverDurationMs: [18, 45, 28],
+  },
+
+    colors: {
+    background: '#0b0e17',
+    backgroundGlow: '#131a2b',
+    comfortZoneStroke: 'rgba(255, 255, 255, 0.06)',
+    comfortZoneDivider: 'rgba(255, 255, 255, 0.04)',
+
+    // Colori distinti per lato SX, lato DX e coppia double-tap
+    leftFill: 'rgba(56, 189, 248, 0.22)',
+    leftStroke: '#38bdf8',
+    rightFill: 'rgba(244, 114, 182, 0.22)',
+    rightStroke: '#f472b6',
+
+    doubleFill: 'rgba(167, 139, 250, 0.24)',
+    doubleStroke: '#a78bfa',
+    doubleLink: 'rgba(167, 139, 250, 0.45)',
+    doubleLinkArmed: 'rgba(250, 204, 21, 0.85)',
+
+    armedFill: 'rgba(250, 204, 21, 0.32)',
+    armedStroke: '#facc15',
+
+    swipeFill: 'rgba(251, 146, 60, 0.24)',
+    swipeStroke: '#fb923c',
+    swipeTrackingFill: 'rgba(251, 146, 60, 0.42)',
+    swipeTrackingStroke: '#fdba74',
+    swipeTail: 'rgba(251, 146, 60, 0.78)',
+
+    // Palette dedicata burst-arc (teal/ciano brillante, distinta da SX/DX/double/swipe)
+    burstHead: '#99f6e4',
+    burstTail: '#2dd4bf',
+    burstFill: 'rgba(45, 212, 191, 0.20)',
+    burstStroke: '#2dd4bf',
+    burstActiveFill: 'rgba(94, 234, 212, 0.36)',
+    burstActiveStroke: '#99f6e4',
+    burstTrack: 'rgba(45, 212, 191, 0.24)',
+    burstTrackCore: 'rgba(153, 246, 228, 0.48)',
+    burstLinkFlash: '#5eead4',
+    burstCompleteGlow: '#fef08a',
+
+    approachRing: 'rgba(248, 250, 252, 0.82)',
+
+    perfectFeedback: '#34d399',
+    perfectFlash: '#fef3c7',
+    perfectRingSecondary: '#fde68a',
+    goodFeedback: '#38bdf8',
+    goodFlash: '#7dd3fc',
+    missFeedback: '#fb7185',
+    swipeTrailCore: '#fff7ed',
+
+    hudPrimary: '#f8fafc',
+    hudSecondary: 'rgba(248, 250, 252, 0.62)',
+    hudComboAccent: '#facc15',
+
+    // Barra energia e indicatore onda in Arcade
+    healthHigh: '#34d399',
+    healthMid: '#facc15',
+    healthLow: '#fb7185',
+    healthTrack: 'rgba(255, 255, 255, 0.11)',
+    damageFlashRgb: '251, 113, 133',
+    waveAccent: 'rgba(248, 250, 252, 0.65)',
+    breatherAccent: '#34d399',
+
+    // Triplette RGB (senza alpha) usate da glow di combo e pulse perimetrale delle milestone
+    comboGlowRgb: '250, 204, 21',
+    milestonePulseRgb: '250, 204, 21',
+    milestonePulseZenRgb: '125, 211, 252',
+
+    // Token UI condivisi (applicati come CSS custom properties da ui.js)
+    uiSurface: 'rgba(15, 20, 34, 0.84)',
+    uiScrim: 'rgba(8, 11, 19, 0.72)',
+    uiBorder: 'rgba(255, 255, 255, 0.1)',
+    uiAccent: '#38bdf8',
+    uiAccentSecondary: '#a78bfa',
+    uiDanger: '#fb7185',
+    uiSuccess: '#34d399',
+    uiGold: '#facc15',
+    pauseButtonBg: 'rgba(255, 255, 255, 0.08)',
+    pauseButtonIcon: 'rgba(248, 250, 252, 0.78)',
   },
 };

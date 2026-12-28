@@ -26,6 +26,7 @@ export function createAudio(initialSettings = {}) {
   let noiseBuffer = null;
   let primed = false;
   let currentTier = 0;
+  let lastBurstScheduledTime = 0;
 
   // Stato runtime controllato da UI/storage e pausa del game loop
   let enabled =
@@ -163,6 +164,7 @@ export function createAudio(initialSettings = {}) {
 
   function resetTier() {
     currentTier = 0;
+    lastBurstScheduledTime = 0;
     if (ctx) {
       syncTierBuses(0, ctx.currentTime);
     }
@@ -429,6 +431,157 @@ export function createAudio(initialSettings = {}) {
     }
   }
 
+  /**
+   * Feedback audio per i nodi burst-arc sulla catena persistente Web Audio:
+   * click cremoso con pitch ascendente + armonica sine lungo la scala pentatonica
+   * in base a chainIndex / chainTotal, più chime finale sul completamento senza miss.
+   */
+  function playBurstHit({
+    chainIndex = 0,
+    chainTotal = 3,
+    grade = 'good',
+    combo = 1,
+    isComplete = false,
+    modeId = 'arcade',
+  } = {}) {
+    if (!canPlay()) return;
+
+    const bCfg = cfg.burst;
+    const tCfg = cfg.tiers;
+    const v = cfg.volumes;
+    const scale = bCfg?.pentatonicHz;
+    if (!bCfg || !Array.isArray(scale) || scale.length < 2) {
+      playHit({ kind: 'tap', grade, combo });
+      return;
+    }
+
+    master.gain.value = masterVolume;
+
+    // Micro-spaziatura minima così sweep rapidissimi suonano come un arpeggio fluido e nitido
+    const rawStart = ctx.currentTime + 0.004;
+    const minSep = bCfg.minStepSeparationSec ?? 0.032;
+    const start = Math.min(rawStart + 0.14, Math.max(rawStart, lastBurstScheduledTime + minSep));
+    lastBurstScheduledTime = start;
+
+    if (combo <= 1) {
+      currentTier = 0;
+    }
+    const tier = getTierForCombo(combo);
+    if (tier > currentTier) {
+      if (tCfg.announceTierUp[tier - 1]) {
+        playTierUpCue(start, tier);
+      }
+      currentTier = tier;
+    }
+    syncTierBuses(tier, start);
+
+    const perfect = grade === 'perfect';
+    const progress =
+      chainTotal > 1 ? Math.max(0, Math.min(1, chainIndex / (chainTotal - 1))) : 1;
+
+    // 1. Click cremoso ascendente nella catena persistente (warmthFilter -> master + delayInput)
+    const clickPitch = (bCfg.clickPitchStart ?? 0.98) + chainIndex * (bCfg.clickPitchStep ?? 0.075);
+    const clickGain = (v.burstNode ?? 0.84) * (perfect ? 1.0 : 0.86);
+    triggerClick({
+      start,
+      pitchMul: clickPitch,
+      gainMul: clickGain,
+      sendToDelay: true,
+      useJitter: false,
+    });
+
+    // 2. Nota pentatonica ascendente (riserva l'ultima nota della scala per il chime di chiusura)
+    const maxStepIndex = Math.max(0, scale.length - 2);
+    const noteIndex = Math.min(maxStepIndex, Math.round(progress * maxStepIndex));
+    const freq = scale[noteIndex];
+    const tonePeak = (bCfg.toneGain ?? 0.26) * (perfect ? 1.0 : 0.82);
+
+    if (tonePeak > 0.001) {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      const attackSec = (bCfg.toneAttackMs || 6) / 1000;
+      const decaySec = (bCfg.toneDecayMs || 145) / 1000;
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      filter.type = 'lowpass';
+      filter.frequency.value = bCfg.toneLowpassHz || 1950;
+
+      gain.gain.setValueAtTime(SILENT_FLOOR, start);
+      gain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, tonePeak), start + attackSec);
+      gain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, start + decaySec);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(master);
+
+      if (delayInput && bCfg.delaySend > 0) {
+        const sendGain = ctx.createGain();
+        sendGain.gain.value = bCfg.delaySend;
+        gain.connect(sendGain);
+        sendGain.connect(delayInput);
+      }
+
+      osc.start(start);
+      osc.stop(start + decaySec + 0.025);
+    }
+
+    // 3. Chime armonico finale al completamento perfetto (0 miss) della catena
+    if (isComplete) {
+      const isZen = modeId === 'zen';
+      const modeScale = bCfg.modeChimeScale?.[modeId] ?? 1;
+      const chimePeak = (v.burstChime ?? 0.38) * modeScale;
+
+      if (tier >= 1) {
+        triggerSubThump(start, 0.85);
+      }
+
+      if (chimePeak > 0.001) {
+        const chimeStart = start + (bCfg.chimeStepMs || 42) / 1000;
+        const stepSec = ((bCfg.chimeStepMs || 42) * 0.72) / 1000;
+        const attackSec = (bCfg.chimeAttackMs || 10) / 1000;
+        const decaySec = (bCfg.chimeDecayMs || 280) / 1000;
+        const chimeFreqs = [scale[Math.max(0, scale.length - 3)], scale[scale.length - 1]];
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = isZen
+          ? bCfg.zenChimeLowpassHz || 1300
+          : bCfg.chimeLowpassHz || 1750;
+        filter.connect(master);
+
+        if (delayInput && bCfg.delaySend > 0) {
+          const sendGain = ctx.createGain();
+          sendGain.gain.value = bCfg.delaySend * 1.15;
+          filter.connect(sendGain);
+          sendGain.connect(delayInput);
+        }
+
+        chimeFreqs.forEach((chimeFreq, idx) => {
+          const t0 = chimeStart + idx * stepSec;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const peak = chimePeak * (idx === 0 ? 0.82 : 1.0);
+
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(chimeFreq, t0);
+
+          gain.gain.setValueAtTime(SILENT_FLOOR, t0);
+          gain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, peak), t0 + attackSec);
+          gain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, t0 + decaySec);
+
+          osc.connect(gain);
+          gain.connect(filter);
+
+          osc.start(t0);
+          osc.stop(t0 + decaySec + 0.03);
+        });
+      }
+    }
+  }
+
   /** Micro-click soffice e dry quando il primo pollice di un double-tap aggancia il nodo. */
   function playArm() {
     if (!canPlay()) return;
@@ -643,6 +796,7 @@ export function createAudio(initialSettings = {}) {
     resume,
     resetTier,
     playHit,
+    playBurstHit,
     playArm,
     playMiss,
     playUiTick,

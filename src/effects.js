@@ -227,7 +227,14 @@ export function createEffects() {
         nx: target.nx,
         ny: target.ny,
         grade,
-        snapshot: { type: target.type, side: target.side, status: 'active' },
+        snapshot: {
+          type: target.type,
+          side: target.side,
+          status: 'active',
+          chainIndex: target.chainIndex ?? 0,
+          chainTotal: target.chainTotal ?? 0,
+          isBurstHead: target.type === 'burst' && target.chainIndex === 0,
+        },
         createdAt: now,
         durationMs: juice.pop.durationMs,
       });
@@ -310,6 +317,70 @@ export function createEffects() {
         createdAt: now,
         durationMs: trailCfg.durationMs,
       });
+    }
+
+    return out;
+  }
+
+  /**
+   * Effetti dedicati ai nodi burst-arc:
+   * - impatto pulito sul nodo (senza affollare con 5 label sovrapposte)
+   * - scia luminosa di connessione tra nodi consecutivi colpiti (`burstLink`)
+   * - chiusura luminosa lungo l'intero arco (`burstComplete`) + label CHAIN! sul completamento senza miss
+   */
+  function createBurstHitEffects(
+    target,
+    prevHitNode,
+    grade,
+    now,
+    { isChainComplete = false, arcPoints = null } = {}
+  ) {
+    const directionRad = prevHitNode
+      ? Math.atan2(target.ny - prevHitNode.ny, target.nx - prevHitNode.nx)
+      : null;
+
+    const out = createHitEffects(target, grade, now, {
+      withLabel: false,
+      directionRad,
+    });
+
+    if (prevHitNode) {
+      out.push({
+        kind: 'burstLink',
+        nx1: prevHitNode.nx,
+        ny1: prevHitNode.ny,
+        nx2: target.nx,
+        ny2: target.ny,
+        color: CONFIG.colors.burstLinkFlash,
+        coreColor: CONFIG.colors.perfectFlash,
+        createdAt: now,
+        durationMs: CONFIG.burst.linkTrailDurationMs || 240,
+      });
+    }
+
+    if (isChainComplete) {
+      if (Array.isArray(arcPoints) && arcPoints.length >= 2) {
+        out.push({
+          kind: 'burstComplete',
+          points: arcPoints,
+          color: CONFIG.colors.burstCompleteGlow,
+          accentColor: CONFIG.colors.burstLinkFlash,
+          createdAt: now,
+          durationMs: CONFIG.burst.completePulseDurationMs || 360,
+        });
+      }
+
+      const completeLabel = createJudgmentLabel(
+        target.nx,
+        target.ny,
+        'CHAIN!',
+        CONFIG.colors.burstCompleteGlow,
+        now,
+        'perfect'
+      );
+      if (completeLabel) {
+        out.push(completeLabel);
+      }
     }
 
     return out;
@@ -664,6 +735,74 @@ export function createEffects() {
         ctx.moveTo(fx.nx1 * width, fx.ny1 * height);
         ctx.lineTo(fx.nx2 * width, fx.ny2 * height);
         ctx.stroke();
+      } else if (fx.kind === 'burstLink') {
+        // Scia energetica fluida che collega due nodi consecutivi colpiti della catena burst
+        const x1 = fx.nx1 * width;
+        const y1 = fx.ny1 * height;
+        const x2 = fx.nx2 * width;
+        const y2 = fx.ny2 * height;
+        const headT = clamp(t * 2.8, 0, 1);
+        const tailT = clamp((t - 0.12) * 1.15, 0, 1);
+        const sx = x1 + (x2 - x1) * tailT;
+        const sy = y1 + (y2 - y1) * tailT;
+        const ex = x1 + (x2 - x1) * headT;
+        const ey = y1 + (y2 - y1) * headT;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = fade * 0.92;
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = Math.max(2, (CONFIG.burst.arcTrackLineWidth || 6) * (0.55 + 0.65 * fade));
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+
+        ctx.globalAlpha = fade * 0.95;
+        ctx.strokeStyle = fx.coreColor;
+        ctx.lineWidth = Math.max(1.2, 2.8 * fade);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.restore();
+      } else if (fx.kind === 'burstComplete') {
+        // Impulso luminoso lungo l'intero arco al completamento senza miss della catena
+        const pts = fx.points.map((p) => ({ x: p.nx * width, y: p.ny * height }));
+        if (pts.length >= 2) {
+          const traceArc = () => {
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            if (pts.length === 2) {
+              ctx.lineTo(pts[1].x, pts[1].y);
+            } else {
+              for (let i = 1; i < pts.length - 1; i += 1) {
+                const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+                const my = (pts[i].y + pts[i + 1].y) * 0.5;
+                ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+              }
+              ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+            }
+          };
+
+          const easeFade = fade ** 1.35;
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          traceArc();
+          ctx.globalAlpha = easeFade * 0.72;
+          ctx.strokeStyle = fx.accentColor;
+          ctx.lineWidth = (CONFIG.burst.arcTrackLineWidth || 6) * (1.2 + 1.1 * t);
+          ctx.stroke();
+
+          traceArc();
+          ctx.globalAlpha = easeFade * 0.95;
+          ctx.strokeStyle = fx.color;
+          ctx.lineWidth = Math.max(1.5, 4.2 * fade);
+          ctx.stroke();
+          ctx.restore();
+        }
       } else if (fx.kind === 'swipeTrail') {
         // Scia direzionale fluida (3-5 segmenti interpolati) dal centro target lungo il vettore flick
         const cfg = CONFIG.juice.swipeTrail;
@@ -724,10 +863,22 @@ export function createEffects() {
         const bump =
           pop.amplitude * Math.exp(-pop.damping * t) * Math.sin(t * Math.PI * 2 * pop.cycles);
         const palette = getTargetPalette(fx.snapshot);
+        let popRadius = radius;
+        if (fx.snapshot?.type === 'burst') {
+          const b = CONFIG.burst;
+          if (fx.snapshot.chainIndex === 0) {
+            popRadius = radius * (b.headScale ?? 1.11);
+          } else {
+            const total = Math.max(2, fx.snapshot.chainTotal || 2);
+            const ratio = clamp((fx.snapshot.chainIndex || 0) / (total - 1), 0, 1);
+            const tailScale = b.tailScale ?? b.nodeRadiusScale ?? 0.86;
+            popRadius = radius * Math.max(0.45, tailScale - ratio * (b.taper ?? 0));
+          }
+        }
 
         ctx.globalAlpha = fade ** 1.4;
         ctx.beginPath();
-        ctx.arc(fx.nx * width, fx.ny * height, radius * (1 + bump), 0, Math.PI * 2);
+        ctx.arc(fx.nx * width, fx.ny * height, popRadius * (1 + bump), 0, Math.PI * 2);
         ctx.fillStyle = palette.fill;
         ctx.fill();
         ctx.lineWidth = CONFIG.target.targetBorderWidth;
@@ -792,6 +943,7 @@ export function createEffects() {
     createHitEffects,
     createDoubleHitEffects,
     createSwipeHitEffects,
+    createBurstHitEffects,
     createArmEffect,
     createMissEffects,
     getVisualNow,

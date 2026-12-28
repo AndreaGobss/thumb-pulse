@@ -41,13 +41,18 @@ export function createInput(canvas, { onPointerDown, onPointerMove, onPointerUp 
       startX: x,
       startY: y,
       startTime: time,
+      prevX: x,
+      prevY: y,
+      prevTime: time,
       x,
       y,
       time,
+      dx: 0,
+      dy: 0,
     };
 
     activePointers.set(event.pointerId, pointer);
-    onPointerDown?.(pointer);
+    onPointerDown?.({ ...pointer });
   }
 
   function handlePointerMove(event) {
@@ -61,9 +66,18 @@ export function createInput(canvas, { onPointerDown, onPointerMove, onPointerUp 
     const { x, y } = toLogicalCoords(event);
     const time = performance.now();
 
+    const prevX = tracked.x;
+    const prevY = tracked.y;
+    const prevTime = tracked.time;
+
+    tracked.prevX = prevX;
+    tracked.prevY = prevY;
+    tracked.prevTime = prevTime;
     tracked.x = x;
     tracked.y = y;
     tracked.time = time;
+    tracked.dx = x - prevX;
+    tracked.dy = y - prevY;
 
     onPointerMove?.({ ...tracked });
   }
@@ -76,13 +90,21 @@ export function createInput(canvas, { onPointerDown, onPointerMove, onPointerUp 
 
     const { x, y } = toLogicalCoords(event);
     const time = performance.now();
+    const prevX = tracked.x;
+    const prevY = tracked.y;
+    const prevTime = tracked.time;
     activePointers.delete(event.pointerId);
 
     onPointerUp?.({
       ...tracked,
+      prevX,
+      prevY,
+      prevTime,
       x,
       y,
       time,
+      dx: x - prevX,
+      dy: y - prevY,
     });
   }
 

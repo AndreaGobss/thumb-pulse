@@ -33,9 +33,12 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     : CONFIG.storage.defaultMode;
   let nextTargetId = 1;
   let nextPairId = 1;
+  let nextChainId = 1;
   let lastSingleSide = 'right'; // il primo singolo parte naturalmente a sinistra
   let sameSideStreak = 0;
   let singlesSinceDouble = MODES[modeId].patterns.minSinglesBetweenDoubles;
+  // Parte da 0 così i primi 2-4 target di apertura sono sempre pattern base di riscaldamento
+  let patternsSinceBurst = 0;
 
   const lastPosBySide = {
     left: null,
@@ -44,6 +47,13 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
 
   function getMode() {
     return MODES[modeId] || MODES.zen;
+  }
+
+  function getBurstConfig(mode = getMode()) {
+    return {
+      ...CONFIG.burst,
+      ...(mode.burst || {}),
+    };
   }
 
   /**
@@ -55,6 +65,7 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     const t = mode.timing;
     const p = mode.patterns;
     const w = mode.waves;
+    const b = getBurstConfig(mode);
 
     if (!w || !w.enabled) {
       return {
@@ -64,7 +75,10 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
         approachTimeMs: t.approachTimeMs,
         doubleTapChance: p.doubleTapChance,
         swipeChance: p.swipeChance,
+        burstChance: b.enabled ? b.chance : 0,
+        burstSpacingMs: b.spacingMs,
         allowDouble: true,
+        allowBurst: Boolean(b.enabled),
       };
     }
 
@@ -84,8 +98,17 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
       w.maxSwipeChance,
       p.swipeChance + waveIndex * w.waveSwipeChanceStep
     );
+    const waveBurstChance = Math.min(
+      w.maxBurstChance ?? b.chance,
+      b.chance + waveIndex * (w.waveBurstChanceStep ?? 0)
+    );
+    const waveBurstSpacingMs = Math.max(
+      w.minBurstSpacingMs ?? 65,
+      b.spacingMs + waveIndex * (w.waveBurstSpacingStepMs ?? 0)
+    );
 
     if (isBreather) {
+      const allowBurstInBreather = Boolean(b.enabled && !b.disableInBreather);
       return {
         wave: waveIndex + 1,
         wavePhase: 'breather',
@@ -96,7 +119,10 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
         approachTimeMs: Math.max(w.minApproachTimeMs, baseApproach + w.breatherApproachBonusMs),
         doubleTapChance: w.disableDoublesInBreather ? 0 : waveDoubleChance * 0.5,
         swipeChance: waveSwipeChance * w.breatherSwipeMultiplier,
+        burstChance: allowBurstInBreather ? waveBurstChance * 0.4 : 0,
+        burstSpacingMs: waveBurstSpacingMs,
         allowDouble: !w.disableDoublesInBreather,
+        allowBurst: allowBurstInBreather,
       };
     }
 
@@ -114,7 +140,10 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
       ),
       doubleTapChance: waveDoubleChance,
       swipeChance: waveSwipeChance,
+      burstChance: b.enabled ? waveBurstChance : 0,
+      burstSpacingMs: waveBurstSpacingMs,
       allowDouble: true,
+      allowBurst: Boolean(b.enabled),
     };
   }
 
@@ -214,6 +243,106 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     return pool[Math.floor(Math.random() * pool.length)];
   }
 
+  /**
+   * Genera `nodeCount` punti equidistanziati lungo un arco quadratico di Bézier
+   * contenuto interamente nella fascia della comfort zone del pollice `side`.
+   * Poiché P0, P1 e P2 stanno nel rettangolo convesso [minX, maxX] x [top, bottom],
+   * la proprietà dell'inviluppo convesso garantisce 0 sconfinamenti fuori comfort zone.
+   */
+  function buildBurstArcPositions(side, nodeCount, burstCfg) {
+    const { top, bottom } = CONFIG.comfortZone;
+    const { minX, maxX } = getSideBoundsX(side);
+    const zoneH = bottom - top;
+    const sideW = maxX - minX;
+    const padY = 0.025;
+    const usableH = Math.max(0.1, zoneH - padY * 2);
+
+    const minSpacing = burstCfg.minNodeSpacingNormalized || 0.075;
+    const minRequiredSpan = (nodeCount - 1) * minSpacing;
+    const targetSpanY = clamp(
+      zoneH * (burstCfg.arcSpanRatio || 0.52),
+      Math.min(usableH, minRequiredSpan),
+      usableH
+    );
+
+    const topY = randomRange(top + padY, Math.max(top + padY, bottom - padY - targetSpanY));
+    const bottomY = topY + targetSpanY;
+
+    // Direzione naturale del pollice (dal basso verso l'alto o viceversa)
+    const sweepUp = Math.random() < 0.55;
+    const y0 = sweepUp ? bottomY : topY;
+    const y2 = sweepUp ? topY : bottomY;
+
+    // L'arco si incurva dolcemente verso il centro schermo seguendo la rotazione naturale del pollice
+    const outerMin = side === 'left' ? minX + sideW * 0.08 : maxX - sideW * 0.36;
+    const outerMax = side === 'left' ? minX + sideW * 0.36 : maxX - sideW * 0.08;
+    const x0 = randomRange(outerMin, outerMax);
+    const x2 = randomRange(outerMin, outerMax);
+
+    const bendDir = side === 'left' ? 1 : -1;
+    const bendStrength = sideW * (burstCfg.arcCurveBendRatio || 0.42);
+    const midX = (x0 + x2) * 0.5;
+    // Punto di controllo P1 leggermente spinto verso il bordo interno della fascia del pollice
+    const x1 = clamp(midX + bendDir * (bendStrength + sideW * 0.35), minX, maxX);
+    const y1 = (y0 + y2) * 0.5;
+
+    function evalBezier(u) {
+      const inv = 1 - u;
+      return {
+        nx: inv * inv * x0 + 2 * inv * u * x1 + u * u * x2,
+        ny: inv * inv * y0 + 2 * inv * u * y1 + u * u * y2,
+      };
+    }
+
+    // Derivata analitica B'(u) in coordinate normalizzate: il renderer scala per (width, height)
+    // così l'orientamento dei nodi concavi e della freccia Start resta esatto su ogni aspect ratio.
+    function evalTangent(u) {
+      return {
+        tangentNx: 2 * (1 - u) * (x1 - x0) + 2 * u * (x2 - x1),
+        tangentNy: 2 * (1 - u) * (y1 - y0) + 2 * u * (y2 - y1),
+      };
+    }
+
+    // Campionamento uniforme per lunghezza d'arco così i nodi risultano equidistanti durante lo sweep
+    const samples = 24;
+    const lut = [{ u: 0, len: 0, ...evalBezier(0) }];
+    for (let s = 1; s <= samples; s += 1) {
+      const u = s / samples;
+      const pt = evalBezier(u);
+      const prev = lut[s - 1];
+      lut.push({
+        u,
+        len: prev.len + distance(prev, pt),
+        ...pt,
+      });
+    }
+
+    const totalLen = lut[lut.length - 1].len || 1;
+    const positions = [];
+    for (let i = 0; i < nodeCount; i += 1) {
+      const targetLen = (i / Math.max(1, nodeCount - 1)) * totalLen;
+      let seg = 1;
+      while (seg < lut.length - 1 && lut[seg].len < targetLen) {
+        seg += 1;
+      }
+      const a = lut[seg - 1];
+      const b = lut[seg];
+      const segSpan = Math.max(1e-6, b.len - a.len);
+      const t = clamp((targetLen - a.len) / segSpan, 0, 1);
+      const u = a.u + (b.u - a.u) * t;
+      const pt = evalBezier(u);
+      const tan = evalTangent(u);
+      positions.push({
+        nx: pt.nx,
+        ny: pt.ny,
+        tangentNx: tan.tangentNx,
+        tangentNy: tan.tangentNy,
+      });
+    }
+
+    return positions;
+  }
+
   function createTarget({
     type,
     side,
@@ -222,19 +351,30 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     ny,
     spawnTime,
     approachTimeMs,
+    hitTime = spawnTime + approachTimeMs,
     direction = null,
     angleRad = 0,
+    chainId = null,
+    chainIndex = 0,
+    chainTotal = 0,
+    tangentNx = 0,
+    tangentNy = -1,
   }) {
     return {
       id: nextTargetId++,
       type,
       side,
       pairId,
+      chainId,
+      chainIndex,
+      chainTotal,
+      tangentNx,
+      tangentNy,
       nx,
       ny,
       spawnTime,
       approachTimeMs,
-      hitTime: spawnTime + approachTimeMs,
+      hitTime,
       status: 'active', // 'active' | 'armed' (double) | 'tracking' (swipe)
       armedAt: null,
       armedPointerId: null,
@@ -253,7 +393,66 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
 
   function next(gameNow) {
     const mode = getMode();
+    const burstCfg = getBurstConfig(mode);
     const snapshot = getWaveSnapshot(gameNow);
+
+    const minBetweenBursts =
+      burstCfg.minPatternsBetweenBursts ?? CONFIG.burst.minPatternsBetweenBursts;
+    const maxBetweenBursts =
+      burstCfg.maxPatternsBetweenBursts ?? CONFIG.burst.maxPatternsBetweenBursts;
+
+    const canSpawnBurst = snapshot.allowBurst && patternsSinceBurst >= minBetweenBursts;
+    const forceBurst =
+      canSpawnBurst && maxBetweenBursts > 0 && patternsSinceBurst >= maxBetweenBursts;
+    // Valutato prima del double-tap (dopo il cooldown) così i double-tap frequenti non "affamano" il burst
+    const spawnBurst = forceBurst || (canSpawnBurst && Math.random() < snapshot.burstChance);
+
+    if (spawnBurst) {
+      patternsSinceBurst = 0;
+      // Azzera il contatore double per evitare un double-tap a ridosso della chiusura catena
+      singlesSinceDouble = 0;
+
+      const side = pickNextSide();
+      const minNodes = Math.max(2, Math.round(burstCfg.minNodes || 3));
+      const maxNodes = Math.max(minNodes, Math.round(burstCfg.maxNodes || 5));
+      const nodeCount = minNodes + Math.floor(Math.random() * (maxNodes - minNodes + 1));
+      const positions = buildBurstArcPositions(side, nodeCount, burstCfg);
+      const chainId = nextChainId++;
+      const spacingMs = snapshot.burstSpacingMs;
+      const approachMs = snapshot.approachTimeMs;
+
+      lastPosBySide[side] = positions[positions.length - 1];
+
+      const targets = positions.map((pos, index) =>
+        createTarget({
+          type: 'burst',
+          side,
+          pairId: null,
+          chainId,
+          chainIndex: index,
+          chainTotal: nodeCount,
+          nx: pos.nx,
+          ny: pos.ny,
+          tangentNx: pos.tangentNx,
+          tangentNy: pos.tangentNy,
+          spawnTime: gameNow,
+          // Congelato allo spawn su ogni nodo per evitare salti tra fasi di onda
+          approachTimeMs: approachMs,
+          hitTime: gameNow + approachMs + index * spacingMs,
+        })
+      );
+
+      const chainSpanMs = (nodeCount - 1) * spacingMs;
+      const postDelayMul = burstCfg.postChainDelayMultiplier ?? CONFIG.burst.postChainDelayMultiplier;
+
+      return {
+        targets,
+        // Copre l'intera durata della catena + respiro prima del pattern successivo
+        nextSpawnDelayMs: chainSpanMs + snapshot.spawnIntervalMs * postDelayMul,
+        wave: snapshot.wave,
+        wavePhase: snapshot.wavePhase,
+      };
+    }
 
     const canSpawnDouble =
       snapshot.allowDouble && singlesSinceDouble >= mode.patterns.minSinglesBetweenDoubles;
@@ -261,6 +460,7 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
 
     if (spawnDouble) {
       singlesSinceDouble = 0;
+      patternsSinceBurst += 1;
       const pairId = nextPairId++;
       const leftPos = pickNormalizedPosition('left');
       const rightPos = pickNormalizedPosition('right', leftPos.ny);
@@ -294,6 +494,7 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     }
 
     singlesSinceDouble += 1;
+    patternsSinceBurst += 1;
     const side = pickNextSide();
     const pos = pickNormalizedPosition(side);
     const spawnSwipe = Math.random() < snapshot.swipeChance;
@@ -328,6 +529,8 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
           pairId: null,
           nx: pos.nx,
           ny: pos.ny,
+          tangentNx: pos.tangentNx,
+          tangentNy: pos.tangentNy,
           spawnTime: gameNow,
           approachTimeMs: snapshot.approachTimeMs,
         }),
@@ -345,9 +548,11 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     const mode = getMode();
     nextTargetId = 1;
     nextPairId = 1;
+    nextChainId = 1;
     lastSingleSide = 'right';
     sameSideStreak = 0;
     singlesSinceDouble = mode.patterns.minSinglesBetweenDoubles;
+    patternsSinceBurst = 0;
     lastPosBySide.left = null;
     lastPosBySide.right = null;
   }

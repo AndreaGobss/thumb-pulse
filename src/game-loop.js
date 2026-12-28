@@ -49,6 +49,11 @@ export function createGameLoop({
   let hapticsEnabled = Boolean(initialHapticsEnabled);
   let rafId = null;
 
+  // Stato runtime per catena burst (conteggi, cap danno Arcade, ultimo nodo colpito) senza mutare i target
+  const chainTracker = new Map();
+  // Associa un pointerId in trascinamento alla sua catena burst attiva (isolamento da swipe/double)
+  const burstPointerLocks = new Map();
+
   /**
    * Clock di gioco virtuale (gameTimeMs = performance.now() - clockOffsetMs):
    * - parte da 0 all'inizio di ogni partita;
@@ -67,6 +72,14 @@ export function createGameLoop({
 
   function getMode() {
     return MODES[state.modeId] || MODES.zen;
+  }
+
+  function getBurstConfig() {
+    const mode = getMode();
+    return {
+      ...CONFIG.burst,
+      ...(mode.burst || {}),
+    };
   }
 
   function toGameTime(wallMs) {
@@ -138,6 +151,85 @@ export function createGameLoop({
         target.swipeStartTime = null;
       }
     }
+    burstPointerLocks.clear();
+  }
+
+  function releaseBurstLocksByChain(chainId) {
+    for (const [pid, lockedChainId] of burstPointerLocks.entries()) {
+      if (lockedChainId === chainId) {
+        burstPointerLocks.delete(pid);
+      }
+    }
+  }
+
+  function getOrCreateChainState(target) {
+    let chain = chainTracker.get(target.chainId);
+    if (!chain) {
+      const chainNodes = state.targets
+        .filter((t) => t.type === 'burst' && t.chainId === target.chainId)
+        .sort((a, b) => a.chainIndex - b.chainIndex);
+      const arcPoints =
+        chainNodes.length > 0
+          ? chainNodes.map((t) => ({ nx: t.nx, ny: t.ny }))
+          : [{ nx: target.nx, ny: target.ny }];
+      chain = {
+        chainId: target.chainId,
+        total: target.chainTotal || arcPoints.length,
+        hitCount: 0,
+        missCount: 0,
+        perfectCount: 0,
+        damageApplied: 0,
+        zenSoftDecayApplied: false,
+        lastHitNode: null,
+        arcPoints,
+      };
+      chainTracker.set(target.chainId, chain);
+    }
+    return chain;
+  }
+
+  function isChainHead(target) {
+    if (target.type !== 'burst' || target.chainId === null) {
+      return false;
+    }
+    for (const other of state.targets) {
+      if (
+        other.type === 'burst' &&
+        other.chainId === target.chainId &&
+        other.status === 'active' &&
+        other.chainIndex < target.chainIndex
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function isPointerArmingDouble(pointerId) {
+    return state.targets.some(
+      (target) => target.status === 'armed' && target.armedPointerId === pointerId
+    );
+  }
+
+  /**
+   * Distanza quadratica tra un punto (px, py) e il segmento [(ax, ay), (bx, by)].
+   * Permette di non "saltare" nodi intermedi durante uno sweep rapido del pollice tra due sample pointermove.
+   */
+  function pointToSegmentDistSq(px, py, ax, ay, bx, by) {
+    const vx = bx - ax;
+    const vy = by - ay;
+    const lenSq = vx * vx + vy * vy;
+    if (lenSq <= 1e-6) {
+      const dx = px - ax;
+      const dy = py - ay;
+      return dx * dx + dy * dy;
+    }
+    const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+    const cx = ax + vx * t;
+    const cy = ay + vy * t;
+    const dx = px - cx;
+    const dy = py - cy;
+    return dx * dx + dy * dy;
   }
 
   function findPartner(target) {
@@ -164,6 +256,11 @@ export function createGameLoop({
 
   function computeMissDamage(targetsToFail, healthCfg) {
     const countedPairs = new Set();
+    const burstCfg = getBurstConfig();
+    const maxChainDamage =
+      burstCfg.maxDamagePerChainArcade ?? CONFIG.burst.maxDamagePerChainArcade;
+    const nodeMissDamage =
+      healthCfg.burstNodeMissDamage ?? Math.round(healthCfg.missDamage * 0.45);
     let totalDamage = 0;
 
     for (const target of targetsToFail) {
@@ -173,6 +270,12 @@ export function createGameLoop({
         }
         countedPairs.add(target.pairId);
         totalDamage += healthCfg.doubleMissDamage;
+      } else if (target.type === 'burst' && target.chainId !== null) {
+        const chain = getOrCreateChainState(target);
+        const remainingCap = Math.max(0, maxChainDamage - chain.damageApplied);
+        const applied = Math.min(nodeMissDamage, remainingCap);
+        chain.damageApplied += applied;
+        totalDamage += applied;
       } else {
         totalDamage += healthCfg.missDamage;
       }
@@ -208,11 +311,33 @@ export function createGameLoop({
     const ids = new Set(targetsToFail.map((target) => target.id));
     removeTargetsByIds(ids);
 
-    // Gestione combo differenziata: riduzione dolce in Zen, azzeramento in Arcade
+    // Aggiorna lo stato delle catene burst coinvolte senza alterare i nodi ancora in volo
+    const touchedBurstChains = new Set();
+    let shouldApplyZenSoftDecay = false;
+
+    for (const target of targetsToFail) {
+      if (target.type === 'burst' && target.chainId !== null) {
+        const chain = getOrCreateChainState(target);
+        chain.missCount += 1;
+        // Spezza la scia consecutiva su un nodo mancato per non collegare oltre un buco
+        chain.lastHitNode = null;
+        touchedBurstChains.add(chain);
+        if (!chain.zenSoftDecayApplied) {
+          shouldApplyZenSoftDecay = true;
+        }
+      } else {
+        shouldApplyZenSoftDecay = true;
+      }
+    }
+
+    // Gestione combo differenziata: riduzione dolce in Zen (max 1 volta per catena), azzeramento in Arcade
     if (mode.combo.missMode === 'soft') {
-      if (state.combo > 0) {
+      if (shouldApplyZenSoftDecay && state.combo > 0) {
         const kept = Math.floor(state.combo * mode.combo.keepRatio);
         state.combo = Math.max(0, Math.min(kept, state.combo - mode.combo.minLoss));
+      }
+      for (const chain of touchedBurstChains) {
+        chain.zenSoftDecayApplied = true;
       }
     } else {
       state.combo = 0;
@@ -220,16 +345,27 @@ export function createGameLoop({
 
     state.effects.push(...effects.createMissEffects(targetsToFail, now));
 
-    // Gestione energia/HP in Arcade
+    // Gestione energia/HP in Arcade (con cap cumulativo per catena burst)
+    let appliedDamage = 0;
     if (mode.hasGameOver && mode.health && state.health !== null) {
-      const damage = computeMissDamage(targetsToFail, mode.health);
-      state.health = Math.max(0, state.health - damage);
-      state.lastDamageAt = now;
-
-      if (state.health <= 0) {
-        triggerGameOver(now);
-        return;
+      appliedDamage = computeMissDamage(targetsToFail, mode.health);
+      if (appliedDamage > 0) {
+        state.health = Math.max(0, state.health - appliedDamage);
+        state.lastDamageAt = now;
       }
+    }
+
+    // Chiude e ripulisce eventuali catene burst giunte a fine corsa
+    for (const chain of touchedBurstChains) {
+      if (chain.hitCount + chain.missCount >= chain.total) {
+        chainTracker.delete(chain.chainId);
+        releaseBurstLocksByChain(chain.chainId);
+      }
+    }
+
+    if (mode.hasGameOver && state.health !== null && state.health <= 0) {
+      triggerGameOver(now);
+      return;
     }
 
     audio.playMiss(state.combo);
@@ -259,6 +395,30 @@ export function createGameLoop({
     );
   }
 
+  function checkComboMilestone(prevCombo, eventTime) {
+    const mCfg = CONFIG.juice.milestones;
+    if (!mCfg || !mCfg.enabled || !Array.isArray(mCfg.thresholds)) {
+      return;
+    }
+    const milestoneIndex = mCfg.thresholds.findIndex(
+      (threshold) => prevCombo < threshold && state.combo >= threshold
+    );
+    if (milestoneIndex !== -1) {
+      state.milestone = {
+        threshold: mCfg.thresholds[milestoneIndex],
+        index: milestoneIndex,
+        startedAt: eventTime,
+        borderDurationMs: mCfg.borderPulseDurationMs,
+        bumpDurationMs: mCfg.comboBumpDurationMs,
+        modeId: state.modeId,
+      };
+      audio.playComboMilestone?.({
+        index: milestoneIndex,
+        modeId: state.modeId,
+      });
+    }
+  }
+
   function awardPoints(grade, isDouble, isSwipe, eventTime) {
     const basePoints =
       grade === 'perfect' ? CONFIG.scoring.perfectPoints : CONFIG.scoring.goodPoints;
@@ -277,27 +437,7 @@ export function createGameLoop({
       state.maxCombo = state.combo;
     }
 
-    // Controlla superamento di una milestone discreta di combo
-    const mCfg = CONFIG.juice.milestones;
-    if (mCfg && mCfg.enabled && Array.isArray(mCfg.thresholds)) {
-      const milestoneIndex = mCfg.thresholds.findIndex(
-        (threshold) => prevCombo < threshold && state.combo >= threshold
-      );
-      if (milestoneIndex !== -1) {
-        state.milestone = {
-          threshold: mCfg.thresholds[milestoneIndex],
-          index: milestoneIndex,
-          startedAt: eventTime,
-          borderDurationMs: mCfg.borderPulseDurationMs,
-          bumpDurationMs: mCfg.comboBumpDurationMs,
-          modeId: state.modeId,
-        };
-        audio.playComboMilestone?.({
-          index: milestoneIndex,
-          modeId: state.modeId,
-        });
-      }
-    }
+    checkComboMilestone(prevCombo, eventTime);
 
     // Recupero graduale energia in Arcade sui colpi puliti
     const healthCfg = getMode().health;
@@ -309,6 +449,93 @@ export function createGameLoop({
         heal *= healthCfg.swipeHealBonus;
       }
       state.health = Math.min(healthCfg.max, state.health + heal);
+    }
+  }
+
+  function awardBurstNodePoints(grade, eventTime, { isComplete, chainTotal }) {
+    const basePoints =
+      grade === 'perfect' ? CONFIG.scoring.perfectPoints : CONFIG.scoring.goodPoints;
+    const nodeRatio = CONFIG.scoring.burstNodePointsRatio ?? 0.55;
+    let points = Math.round(basePoints * nodeRatio);
+    if (isComplete) {
+      points += Math.round(chainTotal * (CONFIG.scoring.burstChainCompleteBonusPerNode ?? 45));
+    }
+
+    const prevCombo = state.combo;
+    state.score += points;
+    state.combo += 1;
+    state.lastComboAt = eventTime;
+    if (state.combo > state.maxCombo) {
+      state.maxCombo = state.combo;
+    }
+
+    checkComboMilestone(prevCombo, eventTime);
+
+    const healthCfg = getMode().health;
+    if (healthCfg && state.health !== null) {
+      const baseHeal = grade === 'perfect' ? healthCfg.perfectHeal : healthCfg.goodHeal;
+      let heal = baseHeal * (healthCfg.burstNodeHealRatio ?? 0.45);
+      if (isComplete) {
+        heal += healthCfg.burstCompleteHealBonus ?? 4.5;
+      }
+      state.health = Math.min(healthCfg.max, state.health + heal);
+    }
+  }
+
+  function hitBurstNode(target, grade, eventTime, pointerId) {
+    const chain = getOrCreateChainState(target);
+    const prevHitNode = chain.lastHitNode;
+
+    removeTargetsByIds(new Set([target.id]));
+    burstPointerLocks.set(pointerId, target.chainId);
+
+    chain.hitCount += 1;
+    if (grade === 'perfect') {
+      chain.perfectCount += 1;
+    }
+    chain.lastHitNode = {
+      nx: target.nx,
+      ny: target.ny,
+      chainIndex: target.chainIndex,
+    };
+
+    const isClosed = chain.hitCount + chain.missCount >= chain.total;
+    const isComplete = isClosed && chain.missCount === 0;
+
+    awardBurstNodePoints(grade, eventTime, {
+      isComplete,
+      chainTotal: chain.total,
+    });
+
+    state.effects.push(
+      ...effects.createBurstHitEffects(target, prevHitNode, grade, eventTime, {
+        isChainComplete: isComplete,
+        arcPoints: chain.arcPoints,
+      })
+    );
+
+    audio.playBurstHit({
+      chainIndex: target.chainIndex,
+      chainTotal: chain.total,
+      grade,
+      combo: state.combo,
+      isComplete,
+      modeId: state.modeId,
+    });
+
+    if (isComplete) {
+      triggerVisualHitstop(eventTime, { isDouble: false, grade });
+      if (CONFIG.juice.shake.onBurstComplete) {
+        triggerShake(eventTime);
+      }
+      vibrate(CONFIG.haptics.burstCompleteDurationMs);
+    } else {
+      vibrate(CONFIG.haptics.burstNodeDurationMs);
+    }
+
+    if (isClosed) {
+      chainTracker.delete(target.chainId);
+      releaseBurstLocksByChain(target.chainId);
     }
   }
 
@@ -325,6 +552,7 @@ export function createGameLoop({
 
     const eventTime = toGameTime(pointer.time);
     const timing = getMode().timing;
+    const burstCfg = getBurstConfig();
     const { width, height, targetRadius } = renderer.getMetrics();
     const hitRadius = targetRadius + CONFIG.target.hitSlopPx;
     const hitRadiusSq = hitRadius * hitRadius;
@@ -335,6 +563,11 @@ export function createGameLoop({
 
     for (const target of state.targets) {
       if (target.status !== 'active') {
+        continue;
+      }
+
+      // Per le catene burst si può colpire solo il prossimo nodo attivo (head) in sequenza
+      if (target.type === 'burst' && !isChainHead(target)) {
         continue;
       }
 
@@ -359,6 +592,13 @@ export function createGameLoop({
         const deltaMs = eventTime - target.hitTime;
         const earliestTouchMs = -(timing.goodWindowMs + CONFIG.swipe.earlyTouchGraceMs);
         if (deltaMs < earliestTouchMs || deltaMs > timing.goodWindowMs) {
+          continue;
+        }
+        grade = evaluateTimingGrade(deltaMs) || 'good';
+      } else if (target.type === 'burst') {
+        const deltaMs = eventTime - target.hitTime;
+        const earliestBurstMs = -Math.max(timing.goodWindowMs, burstCfg.dragEarlyWindowMs);
+        if (deltaMs < earliestBurstMs || deltaMs > timing.goodWindowMs) {
           continue;
         }
         grade = evaluateTimingGrade(deltaMs) || 'good';
@@ -388,6 +628,12 @@ export function createGameLoop({
       bestCandidate.swipeStartTime = eventTime;
       bestCandidate.swipeCurrentX = pointer.x;
       bestCandidate.swipeCurrentY = pointer.y;
+      return;
+    }
+
+    // Caso 0b: nodo di catena burst-arc (colpibile sia via tap che continuando in drag)
+    if (bestCandidate.type === 'burst') {
+      hitBurstNode(bestCandidate, bestGrade, eventTime, pointer.pointerId);
       return;
     }
 
@@ -503,20 +749,95 @@ export function createGameLoop({
     vibrate(CONFIG.haptics.swipeHitDurationMs);
   }
 
+  /**
+   * Gestisce lo sweep continuo sui nodi di una catena burst durante pointermove.
+   * Usa test segmento-cerchio [(prevX, prevY) -> (x, y)] e consente il passaggio fluido
+   * su più nodi consecutivi nello stesso sample se il movimento è molto rapido.
+   */
+  function tryBurstDragHit(pointer) {
+    const eventTime = toGameTime(pointer.time);
+    const timing = getMode().timing;
+    const burstCfg = getBurstConfig();
+    const { width, height, targetRadius } = renderer.getMetrics();
+    const dragRadius = targetRadius * burstCfg.dragRadiusMultiplier + CONFIG.target.hitSlopPx;
+    const dragRadiusSq = dragRadius * dragRadius;
+    const prevX = pointer.prevX ?? pointer.x;
+    const prevY = pointer.prevY ?? pointer.y;
+
+    for (let step = 0; step < 8; step += 1) {
+      const lockedChainId = burstPointerLocks.has(pointer.pointerId)
+        ? burstPointerLocks.get(pointer.pointerId)
+        : null;
+
+      let candidate = null;
+      let candidateGrade = null;
+
+      for (const target of state.targets) {
+        if (target.type !== 'burst' || target.status !== 'active') {
+          continue;
+        }
+        if (lockedChainId !== null && target.chainId !== lockedChainId) {
+          continue;
+        }
+        if (!isChainHead(target)) {
+          continue;
+        }
+
+        const deltaMs = eventTime - target.hitTime;
+        if (deltaMs < -burstCfg.dragEarlyWindowMs || deltaMs > timing.goodWindowMs) {
+          continue;
+        }
+
+        const tx = target.nx * width;
+        const ty = target.ny * height;
+        if (pointToSegmentDistSq(tx, ty, prevX, prevY, pointer.x, pointer.y) > dragRadiusSq) {
+          continue;
+        }
+
+        if (!candidate || target.hitTime < candidate.hitTime) {
+          candidate = target;
+          candidateGrade = Math.abs(deltaMs) <= timing.perfectWindowMs ? 'perfect' : 'good';
+        }
+      }
+
+      if (!candidate) {
+        break;
+      }
+
+      const chainId = candidate.chainId;
+      hitBurstNode(candidate, candidateGrade, eventTime, pointer.pointerId);
+
+      // Se la catena appena colpita si è chiusa, non sconfinare su altre catene nello stesso drag
+      if (!chainTracker.has(chainId)) {
+        break;
+      }
+    }
+  }
+
   function handlePointerMove(pointer) {
     if (state.phase !== 'playing') {
       return;
     }
 
+    // 1. Priorità esclusiva: se il pointerId sta tracciando uno swipe, non può mai toccare burst
     const target = findTrackingSwipeByPointer(pointer.pointerId);
-    if (!target) {
+    if (target) {
+      evaluateSwipeGesture(target, pointer, false);
       return;
     }
 
-    evaluateSwipeGesture(target, pointer, false);
+    // 2. Protezione double-tap: un pointerId che sta armando un double-tap non attiva burst
+    if (isPointerArmingDouble(pointer.pointerId)) {
+      return;
+    }
+
+    // 3. Sweep fluido sui nodi attivi della catena burst-arc
+    tryBurstDragHit(pointer);
   }
 
   function handlePointerUp(pointer) {
+    burstPointerLocks.delete(pointer.pointerId);
+
     if (state.phase !== 'playing') {
       return;
     }
@@ -541,6 +862,20 @@ export function createGameLoop({
     if (gameNow >= nextSpawnTime) {
       const generated = patternGenerator.next(gameNow);
       state.targets.push(...generated.targets);
+      const firstGenerated = generated.targets[0];
+      if (firstGenerated && firstGenerated.type === 'burst' && firstGenerated.chainId !== null) {
+        chainTracker.set(firstGenerated.chainId, {
+          chainId: firstGenerated.chainId,
+          total: firstGenerated.chainTotal,
+          hitCount: 0,
+          missCount: 0,
+          perfectCount: 0,
+          damageApplied: 0,
+          zenSoftDecayApplied: false,
+          lastHitNode: null,
+          arcPoints: generated.targets.map((t) => ({ nx: t.nx, ny: t.ny })),
+        });
+      }
       state.wave = generated.wave;
       state.wavePhase = generated.wavePhase;
       nextSpawnTime = gameNow + generated.nextSpawnDelayMs;
@@ -714,6 +1049,9 @@ export function createGameLoop({
     state.resuming = false;
     state.resumeStep = 0;
 
+    chainTracker.clear();
+    burstPointerLocks.clear();
+
     patternGenerator.reset(resolvedModeId);
     renderer.resetVisuals();
     audio.resetTier();
@@ -796,6 +1134,7 @@ export function createGameLoop({
 
     cancelRaf();
     releaseTrackingSwipes();
+    chainTracker.clear();
 
     state.phase = 'menu';
     state.score = 0;

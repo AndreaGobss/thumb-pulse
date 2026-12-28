@@ -17,6 +17,7 @@
       --muted: rgba(244, 247, 255, 0.62);
       --accent: #38bdf8;
       --accent-2: #a78bfa;
+      --burst: #2dd4bf;
       --warm: #fb923c;
       --ok: #34d399;
       --gold: #facc15;
@@ -73,7 +74,7 @@
     #preview-canvas {
       display: block;
       width: 100%;
-      height: 290px;
+      height: 310px;
       touch-action: none;
       cursor: pointer;
     }
@@ -119,6 +120,52 @@
       border-color: var(--gold);
       color: var(--gold);
       background: rgba(250, 204, 21, 0.14);
+    }
+
+    .mini-btn.burst-active {
+      border-color: var(--burst);
+      color: #99f6e4;
+      background: rgba(45, 212, 191, 0.16);
+    }
+
+    .stage-subbar {
+      display: flex;
+      gap: 6px;
+      padding: 6px 10px 8px;
+      background: rgba(14, 19, 30, 0.94);
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .card.card-burst {
+      border-color: rgba(45, 212, 191, 0.24);
+      box-shadow: inset 0 1px 0 rgba(94, 234, 212, 0.08);
+    }
+
+    .burst-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .burst-preset-btn {
+      padding: 6px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(45, 212, 191, 0.22);
+      background: rgba(45, 212, 191, 0.07);
+      color: rgba(244, 247, 255, 0.78);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .burst-preset-btn.selected {
+      border-color: var(--burst);
+      color: #ccfbf1;
+      background: rgba(45, 212, 191, 0.22);
     }
 
     .presets {
@@ -221,7 +268,7 @@
 
     .color-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(3, 1fr);
       gap: 8px;
       margin-top: 10px;
     }
@@ -292,7 +339,7 @@
   <div class="stage-wrap">
     <canvas id="preview-canvas"></canvas>
     <div class="stage-bar">
-      <span class="stage-hint">Tocca un cerchio per testare l'impatto</span>
+      <span id="stage-hint" class="stage-hint">Tocca o trascina lungo il Burst Arc</span>
       <div class="stage-actions">
         <button id="btn-play" class="mini-btn active" type="button">Anelli: ON</button>
         <button id="btn-armed" class="mini-btn" type="button">Armed</button>
@@ -300,9 +347,114 @@
         <button id="btn-good" class="mini-btn" type="button">Good</button>
       </div>
     </div>
+    <div class="stage-subbar">
+      <div id="view-mode-group" class="stage-actions">
+        <button class="mini-btn burst-active" data-view="all" type="button">Vista: Tutto</button>
+        <button class="mini-btn" data-view="burst" type="button">Focus Burst</button>
+        <button class="mini-btn" data-view="classic" type="button">Classici</button>
+      </div>
+      <div class="stage-actions">
+        <button id="btn-burst-dir" class="mini-btn burst-active" type="button">Dir: ↑ Su</button>
+        <button id="btn-burst-nodes" class="mini-btn" type="button">Nodi: 4</button>
+        <button id="btn-burst-sweep" class="mini-btn" type="button">Test Sweep</button>
+      </div>
+    </div>
   </div>
 
   <div id="presets" class="presets"></div>
+
+  <section class="card card-burst">
+    <div class="card-title">
+      <span>Burst-Arc · Forma &amp; Direzione</span>
+      <div id="burst-shape-group" class="toggle-row"></div>
+    </div>
+
+    <div id="burst-presets" class="burst-presets"></div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Applica forma direzionale</span>
+        <div id="burst-scope-group" class="toggle-row"></div>
+      </div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Profondità concavità / punta</span>
+        <span id="val-burstConcaveDepth" class="control-val"></span>
+      </div>
+      <input id="burstConcaveDepth" type="range" min="0" max="0.8" step="0.04" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Stile nodo Start (1°)</span>
+        <div id="burst-head-group" class="toggle-row"></div>
+      </div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Traccia &amp; flusso arco</span>
+        <div id="burst-track-group" class="toggle-row"></div>
+      </div>
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Scala nodo Start</span>
+        <span id="val-burstHeadScale" class="control-val"></span>
+      </div>
+      <input id="burstHeadScale" type="range" min="0.85" max="1.28" step="0.02" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Scala nodi coda</span>
+        <span id="val-burstTailScale" class="control-val"></span>
+      </div>
+      <input id="burstTailScale" type="range" min="0.58" max="1" step="0.02" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Decrescita lungo la coda (taper)</span>
+        <span id="val-burstTaper" class="control-val"></span>
+      </div>
+      <input id="burstTaper" type="range" min="0" max="0.4" step="0.02" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Opacità nodi in coda</span>
+        <span id="val-burstQueuedAlpha" class="control-val"></span>
+      </div>
+      <input id="burstQueuedAlpha" type="range" min="0.35" max="1" step="0.03" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Spessore traccia arco</span>
+        <span id="val-burstTrackWidth" class="control-val"></span>
+      </div>
+      <input id="burstTrackWidth" type="range" min="2" max="14" step="0.5" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Velocità impulso direzionale</span>
+        <span id="val-burstFlowSpeed" class="control-val"></span>
+      </div>
+      <input id="burstFlowSpeed" type="range" min="0" max="2.5" step="0.1" />
+    </div>
+
+    <div class="control">
+      <div class="control-row">
+        <span>Chevron direzionali sull'arco</span>
+        <button id="toggle-burstChevrons" class="chip" type="button"></button>
+      </div>
+    </div>
+  </section>
 
   <section class="card">
     <div class="card-title">
@@ -455,6 +607,14 @@
         <label for="color-swipe">Swipe</label>
         <input id="color-swipe" type="color" />
       </div>
+      <div class="color-item">
+        <label for="color-burstHead">Burst Start</label>
+        <input id="color-burstHead" type="color" />
+      </div>
+      <div class="color-item">
+        <label for="color-burstTail">Burst Coda</label>
+        <input id="color-burstTail" type="color" />
+      </div>
     </div>
   </section>
 
@@ -471,6 +631,8 @@
         right: '#f472b6',
         double: '#a78bfa',
         swipe: '#fb923c',
+        burstHead: '#99f6e4',
+        burstTail: '#2dd4bf',
       },
       nordicMint: {
         label: 'Nordic Mint',
@@ -478,6 +640,8 @@
         right: '#818cf8',
         double: '#c084fc',
         swipe: '#fbbf24',
+        burstHead: '#a7f3d0',
+        burstTail: '#34d399',
       },
       sunsetVelvet: {
         label: 'Sunset Velvet',
@@ -485,6 +649,8 @@
         right: '#f59e0b',
         double: '#e879f9',
         swipe: '#38bdf8',
+        burstHead: '#fde68a',
+        burstTail: '#f97316',
       },
       electricIce: {
         label: 'Electric Ice',
@@ -492,6 +658,86 @@
         right: '#34d399',
         double: '#facc15',
         swipe: '#fb923c',
+        burstHead: '#bae6fd',
+        burstTail: '#38bdf8',
+      },
+    };
+
+    const BURST_PRESETS = {
+      concaveFlow: {
+        label: 'Concave Flow',
+        burstTailShape: 'concave',
+        burstShapeScope: 'tail-only',
+        burstConcaveDepth: 0.44,
+        burstHeadStyle: 'launch-arrow',
+        burstTrackStyle: 'animated-flow',
+        burstHeadScale: 1.06,
+        burstTailScale: 0.84,
+        burstTaper: 0.14,
+        burstQueuedAlpha: 0.78,
+        burstTrackWidth: 6.5,
+        burstFlowSpeed: 1.3,
+        burstChevrons: true,
+      },
+      cometTaper: {
+        label: 'Comet Taper',
+        burstTailShape: 'teardrop',
+        burstShapeScope: 'tail-only',
+        burstConcaveDepth: 0.56,
+        burstHeadStyle: 'beacon',
+        burstTrackStyle: 'tapered',
+        burstHeadScale: 1.12,
+        burstTailScale: 0.86,
+        burstTaper: 0.28,
+        burstQueuedAlpha: 0.82,
+        burstTrackWidth: 9,
+        burstFlowSpeed: 1.6,
+        burstChevrons: false,
+      },
+      crescentDeep: {
+        label: 'Deep Crescent',
+        burstTailShape: 'concave',
+        burstShapeScope: 'tail-only',
+        burstConcaveDepth: 0.68,
+        burstHeadStyle: 'ring-pulse',
+        burstTrackStyle: 'dashed-flow',
+        burstHeadScale: 1.04,
+        burstTailScale: 0.82,
+        burstTaper: 0.1,
+        burstQueuedAlpha: 0.76,
+        burstTrackWidth: 5,
+        burstFlowSpeed: 1.1,
+        burstChevrons: false,
+      },
+      chevronStream: {
+        label: 'Chevron Stream',
+        burstTailShape: 'chevron-disc',
+        burstShapeScope: 'all',
+        burstConcaveDepth: 0.36,
+        burstHeadStyle: 'numbered',
+        burstTrackStyle: 'animated-flow',
+        burstHeadScale: 1.02,
+        burstTailScale: 0.84,
+        burstTaper: 0.08,
+        burstQueuedAlpha: 0.78,
+        burstTrackWidth: 6,
+        burstFlowSpeed: 1.4,
+        burstChevrons: true,
+      },
+      classicCircles: {
+        label: 'Classic Circles',
+        burstTailShape: 'circle',
+        burstShapeScope: 'tail-only',
+        burstConcaveDepth: 0,
+        burstHeadStyle: 'ring-pulse',
+        burstTrackStyle: 'ribbon',
+        burstHeadScale: 0.9,
+        burstTailScale: 0.86,
+        burstTaper: 0,
+        burstQueuedAlpha: 0.72,
+        burstTrackWidth: 6,
+        burstFlowSpeed: 0,
+        burstChevrons: true,
       },
     };
 
@@ -620,17 +866,28 @@
 
     const state = {
       ...PRESETS.glassRing,
+      ...BURST_PRESETS.concaveFlow,
       colors: {
         left: PALETTES.default.left,
         right: PALETTES.default.right,
         double: PALETTES.default.double,
         swipe: PALETTES.default.swipe,
+        burstHead: PALETTES.default.burstHead,
+        burstTail: PALETTES.default.burstTail,
       },
     };
     delete state.label;
 
     let animateRings = true;
     let previewArmed = false;
+    let viewMode = 'all'; // 'all' | 'burst' | 'classic'
+    let burstSweepUp = true;
+    let burstNodeCount = 4;
+    let burstConsumedCount = 0;
+    let burstResetAt = null;
+    let burstDraggingPointerId = null;
+    let burstLastPointerPos = null;
+    let autoSweepTimer = null;
     let ringClockMs = 0;
     let lastWallMs = performance.now();
     const effects = [];
@@ -667,17 +924,463 @@
     }
 
     function getShowcaseTargets() {
-      const r = Math.max(28, Math.min(38, width * 0.082));
+      const r = Math.max(26, Math.min(36, width * 0.078));
+      if (viewMode === 'burst') {
+        return { radius: Math.max(28, Math.min(38, width * 0.082)), items: [] };
+      }
+      if (viewMode === 'classic') {
+        return {
+          radius: Math.max(28, Math.min(38, width * 0.082)),
+          items: [
+            { id: 'left', type: 'tap', label: 'TAP SX', x: width * 0.24, y: height * 0.3, phaseOffset: 0 },
+            { id: 'right', type: 'tap', label: 'TAP DX', x: width * 0.76, y: height * 0.3, phaseOffset: 0.32 },
+            { id: 'doubleL', type: 'double', label: 'DOUBLE', x: width * 0.22, y: height * 0.72, phaseOffset: 0.62, armed: previewArmed },
+            { id: 'doubleR', type: 'double', label: '', x: width * 0.45, y: height * 0.72, phaseOffset: 0.62, armed: false },
+            { id: 'swipe', type: 'swipe', label: 'SWIPE', x: width * 0.76, y: height * 0.72, angleRad: -0.35, phaseOffset: 0.15 },
+          ],
+        };
+      }
+      // Vista 'all': classici sul lato sinistro + arco Burst sul lato destro per confronto immediato
       return {
         radius: r,
         items: [
-          { id: 'left', type: 'tap', label: 'TAP SX', x: width * 0.24, y: height * 0.3, phaseOffset: 0 },
-          { id: 'right', type: 'tap', label: 'TAP DX', x: width * 0.76, y: height * 0.3, phaseOffset: 0.32 },
-          { id: 'doubleL', type: 'double', label: 'DOUBLE', x: width * 0.22, y: height * 0.72, phaseOffset: 0.62, armed: previewArmed },
-          { id: 'doubleR', type: 'double', label: '', x: width * 0.45, y: height * 0.72, phaseOffset: 0.62, armed: false },
-          { id: 'swipe', type: 'swipe', label: 'SWIPE', x: width * 0.76, y: height * 0.72, angleRad: -0.35, phaseOffset: 0.15 },
+          { id: 'left', type: 'tap', label: 'TAP SX', x: width * 0.18, y: height * 0.28, phaseOffset: 0 },
+          { id: 'swipe', type: 'swipe', label: 'SWIPE', x: width * 0.41, y: height * 0.28, angleRad: -0.35, phaseOffset: 0.18 },
+          { id: 'doubleL', type: 'double', label: 'DOUBLE', x: width * 0.18, y: height * 0.72, phaseOffset: 0.56, armed: previewArmed },
+          { id: 'doubleR', type: 'double', label: '', x: width * 0.41, y: height * 0.72, phaseOffset: 0.56, armed: false },
         ],
       };
+    }
+
+    function getBurstShowcaseNodes() {
+      if (viewMode === 'classic') {
+        return { baseRadius: 32, nodes: [] };
+      }
+      const isFocus = viewMode === 'burst';
+      const baseRadius = isFocus
+        ? Math.max(27, Math.min(36, width * 0.08))
+        : Math.max(23, Math.min(31, width * 0.068));
+
+      const count = burstNodeCount;
+      const topY = height * (isFocus ? 0.19 : 0.21);
+      const bottomY = height * (isFocus ? 0.81 : 0.79);
+      const y0 = burstSweepUp ? bottomY : topY;
+      const y2 = burstSweepUp ? topY : bottomY;
+
+      const x0 = width * (isFocus ? 0.46 : 0.76);
+      const x2 = width * (isFocus ? 0.54 : 0.80);
+      const x1 = width * (isFocus ? 0.30 : 0.63);
+      const y1 = (y0 + y2) * 0.5;
+
+      function evalPt(u) {
+        const inv = 1 - u;
+        return {
+          x: inv * inv * x0 + 2 * inv * u * x1 + u * u * x2,
+          y: inv * inv * y0 + 2 * inv * u * y1 + u * u * y2,
+        };
+      }
+
+      function evalTangent(u) {
+        const dx = 2 * (1 - u) * (x1 - x0) + 2 * u * (x2 - x1);
+        const dy = 2 * (1 - u) * (y1 - y0) + 2 * u * (y2 - y1);
+        return Math.atan2(dy, dx);
+      }
+
+      // Campionamento uniforme lungo la lunghezza dell'arco Bézier
+      const samples = 24;
+      const lut = [{ u: 0, len: 0, ...evalPt(0) }];
+      for (let s = 1; s <= samples; s += 1) {
+        const u = s / samples;
+        const p = evalPt(u);
+        const prev = lut[s - 1];
+        lut.push({ u, len: prev.len + Math.hypot(p.x - prev.x, p.y - prev.y), ...p });
+      }
+      const totalLen = lut[lut.length - 1].len || 1;
+
+      const nodes = [];
+      for (let i = 0; i < count; i += 1) {
+        const targetLen = (i / Math.max(1, count - 1)) * totalLen;
+        let seg = 1;
+        while (seg < lut.length - 1 && lut[seg].len < targetLen) seg += 1;
+        const a = lut[seg - 1];
+        const b = lut[seg];
+        const frac = (targetLen - a.len) / Math.max(1e-5, b.len - a.len);
+        const u = a.u + (b.u - a.u) * frac;
+        const pt = evalPt(u);
+        const progressRatio = count > 1 ? i / (count - 1) : 0;
+        const tailFactor = Math.max(0.45, state.burstTailScale - progressRatio * state.burstTaper);
+        const nodeRadius = baseRadius * (i === 0 ? state.burstHeadScale : tailFactor);
+
+        nodes.push({
+          index: i,
+          total: count,
+          x: pt.x,
+          y: pt.y,
+          radius: nodeRadius,
+          tangentRad: evalTangent(u),
+          u,
+        });
+      }
+
+      return { baseRadius, nodes };
+    }
+
+    function lerpHexColor(hexA, hexB, t) {
+      const a = hexToRgb(hexA);
+      const b = hexToRgb(hexB);
+      const clamped = Math.max(0, Math.min(1, t));
+      const r = Math.round(a.r + (b.r - a.r) * clamped);
+      const g = Math.round(a.g + (b.g - a.g) * clamped);
+      const bl = Math.round(a.b + (b.b - a.b) * clamped);
+      return '#' + [r, g, bl].map((v) => v.toString(16).padStart(2, '0')).join('');
+    }
+
+    /**
+     * Traccia la silhouette di un nodo burst centrato in (0, 0) e orientato lungo +X:
+     * - circle: cerchio standard
+     * - concave: cerchio con lato posteriore concavo (mezzaluna aerodinamica che punta verso il nodo successivo)
+     * - teardrop: goccia/cometa affusolata in avanti lungo la tangente dell'arco
+     */
+    function traceLocalBurstShape(radius, shape, concaveDepth) {
+      ctx.beginPath();
+      if (shape === 'concave' && concaveDepth > 0.01) {
+        const d = Math.max(0, Math.min(0.82, concaveDepth));
+        const alpha = Math.PI * (0.64 + 0.08 * (1 - d));
+        const xBack = radius * Math.cos(alpha);
+        const yBack = radius * Math.sin(alpha);
+        const xApex = -radius + d * radius * 1.48;
+        const ctrlX = 2 * xApex - xBack;
+
+        // Arco frontale convesso da -alpha a +alpha passando per la punta (+radius, 0)
+        ctx.arc(0, 0, radius, -alpha, alpha, false);
+        // Rientranza concava morbida sul retro (rivolta al nodo precedente)
+        ctx.quadraticCurveTo(ctrlX, 0, xBack, -yBack);
+        ctx.closePath();
+        return;
+      }
+
+      if (shape === 'teardrop' && concaveDepth > 0.01) {
+        const d = Math.max(0, Math.min(0.82, concaveDepth));
+        const noseX = radius * (1 + d * 0.42);
+        const split = Math.PI * 0.42;
+        const sx = radius * Math.cos(split);
+        const sy = radius * Math.sin(split);
+
+        ctx.arc(0, 0, radius, split, Math.PI * 2 - split, false);
+        ctx.quadraticCurveTo(radius * (0.75 + d * 0.18), -sy * 0.65, noseX, 0);
+        ctx.quadraticCurveTo(radius * (0.75 + d * 0.18), sy * 0.65, sx, sy);
+        ctx.closePath();
+        return;
+      }
+
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    }
+
+    function traceSmoothPoints(pts) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      if (pts.length === 2) {
+        ctx.lineTo(pts[1].x, pts[1].y);
+        return;
+      }
+      for (let i = 1; i < pts.length - 1; i += 1) {
+        const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+        const my = (pts[i].y + pts[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last.x, last.y);
+    }
+
+    function drawBurstTrack(activeNodes, wallNow) {
+      if (activeNodes.length < 2) return;
+      const trackW = state.burstTrackWidth;
+      const headColor = state.colors.burstHead;
+      const tailColor = state.colors.burstTail;
+      const first = activeNodes[0];
+      const last = activeNodes[activeNodes.length - 1];
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (state.burstTrackStyle === 'tapered') {
+        // Nastro rastremato: più largo allo Start e più sottile verso la coda
+        for (let i = 0; i < activeNodes.length - 1; i += 1) {
+          const a = activeNodes[i];
+          const b = activeNodes[i + 1];
+          const frac = i / Math.max(1, activeNodes.length - 1);
+          const segW = Math.max(2, trackW * (1.15 - frac * 0.62));
+          const grad = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+          grad.addColorStop(0, rgba(lerpHexColor(headColor, tailColor, frac), 0.42));
+          grad.addColorStop(1, rgba(lerpHexColor(headColor, tailColor, Math.min(1, frac + 0.35)), 0.24));
+
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = segW;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+
+          ctx.strokeStyle = rgba(headColor, 0.52 - frac * 0.26);
+          ctx.lineWidth = Math.max(1.2, segW * 0.3);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      } else if (state.burstTrackStyle === 'dashed-flow') {
+        const grad = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
+        grad.addColorStop(0, rgba(headColor, 0.72));
+        grad.addColorStop(1, rgba(tailColor, 0.28));
+        traceSmoothPoints(activeNodes);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = Math.max(2, trackW * 0.65);
+        ctx.setLineDash([8, 9]);
+        ctx.lineDashOffset = -(wallNow * 0.032 * state.burstFlowSpeed);
+        ctx.stroke();
+      } else {
+        // 'ribbon' o 'animated-flow'
+        const grad = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
+        grad.addColorStop(0, rgba(headColor, 0.38));
+        grad.addColorStop(1, rgba(tailColor, 0.18));
+        traceSmoothPoints(activeNodes);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = trackW;
+        ctx.stroke();
+
+        const coreGrad = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
+        coreGrad.addColorStop(0, rgba(headColor, 0.7));
+        coreGrad.addColorStop(1, rgba(tailColor, 0.34));
+        traceSmoothPoints(activeNodes);
+        ctx.strokeStyle = coreGrad;
+        ctx.lineWidth = Math.max(1.5, trackW * 0.32);
+        ctx.stroke();
+      }
+
+      // Impulso luminoso animato che scorre dal nodo Start verso la coda
+      if (
+        (state.burstTrackStyle === 'animated-flow' || state.burstTrackStyle === 'tapered') &&
+        state.burstFlowSpeed > 0.02
+      ) {
+        const cycleSec = 1.25 / state.burstFlowSpeed;
+        const flowT = ((wallNow / 1000) % cycleSec) / cycleSec;
+        const segFloat = flowT * (activeNodes.length - 1);
+        const segIdx = Math.min(activeNodes.length - 2, Math.floor(segFloat));
+        const localT = segFloat - segIdx;
+        const a = activeNodes[segIdx];
+        const b = activeNodes[segIdx + 1];
+        const px = a.x + (b.x - a.x) * localT;
+        const py = a.y + (b.y - a.y) * localT;
+
+        ctx.save();
+        ctx.shadowColor = headColor;
+        ctx.shadowBlur = 12;
+        const pulseAlpha = Math.sin(flowT * Math.PI) * 0.92;
+        ctx.fillStyle = rgba('#ffffff', pulseAlpha);
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(2.6, trackW * 0.45), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Chevron direzionali opzionali tra un nodo e il successivo
+      if (state.burstChevrons) {
+        for (let i = 0; i < activeNodes.length - 1; i += 1) {
+          const a = activeNodes[i];
+          const b = activeNodes[i + 1];
+          const mx = (a.x + b.x) * 0.5;
+          const my = (a.y + b.y) * 0.5;
+          const ang = Math.atan2(b.y - a.y, b.x - a.x);
+          const wavePulse =
+            state.burstFlowSpeed > 0.02
+              ? 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(wallNow * 0.008 * state.burstFlowSpeed - i * 1.1))
+              : 0.75;
+          const chev = Math.max(5, trackW * 0.85);
+
+          ctx.save();
+          ctx.translate(mx, my);
+          ctx.rotate(ang);
+          ctx.strokeStyle = rgba(headColor, wavePulse);
+          ctx.lineWidth = 2.1;
+          ctx.beginPath();
+          ctx.moveTo(-chev * 0.65, -chev * 0.7);
+          ctx.lineTo(chev * 0.55, 0);
+          ctx.lineTo(-chev * 0.65, chev * 0.7);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    function drawBurstNode(node, isHead, progress, wallNow) {
+      const { x, y, radius, tangentRad, index, total } = node;
+      const colorMix = total > 1 ? index / (total - 1) : 0;
+      const color = isHead
+        ? state.colors.burstHead
+        : lerpHexColor(state.colors.burstHead, state.colors.burstTail, 0.35 + colorMix * 0.65);
+
+      const applyDirectionalShape =
+        state.burstShapeScope === 'all' || index > 0;
+      const shape = applyDirectionalShape ? state.burstTailShape : 'circle';
+      const alpha = isHead ? 1 : state.burstQueuedAlpha;
+
+      // Anello di approccio (pieno sullo Start, più discreto sulla coda)
+      if (isHead) {
+        drawApproachRing(x, y, radius, progress, color, false);
+      } else if (progress < 0.92) {
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.42;
+        drawApproachRing(x, y, radius, progress, color, false);
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(x, y);
+      ctx.rotate(tangentRad);
+
+      // Evidenziazione esterna dedicata al nodo Start (head)
+      if (isHead && (state.burstHeadStyle === 'ring-pulse' || state.burstHeadStyle === 'beacon')) {
+        const pulse = 1 + Math.sin(wallNow * 0.012) * 0.05;
+        ctx.save();
+        ctx.strokeStyle = rgba(color, 0.55);
+        ctx.lineWidth = 2.2;
+        traceLocalBurstShape(radius * 1.2 * pulse, shape, state.burstConcaveDepth);
+        ctx.stroke();
+        if (state.burstHeadStyle === 'beacon') {
+          // Arco luminoso frontale orientato verso il 2° nodo
+          ctx.strokeStyle = rgba('#ffffff', 0.85);
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(0, 0, radius * 1.32, -0.45, 0.45);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Aura esterna opzionale
+      if (state.glowBlurPx > 0 && state.glowAlpha > 0.01) {
+        ctx.save();
+        ctx.shadowColor = rgba(color, state.glowAlpha * (isHead ? 1.15 : 0.8));
+        ctx.shadowBlur = state.glowBlurPx;
+        traceLocalBurstShape(radius, shape, state.burstConcaveDepth);
+        ctx.strokeStyle = rgba(color, Math.min(1, state.glowAlpha + 0.35));
+        ctx.lineWidth = state.borderWidth;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Fill del corpo (clippato alla forma concava/goccia/cerchio)
+      if (state.fillAlpha > 0.005) {
+        ctx.save();
+        traceLocalBurstShape(radius, shape, state.burstConcaveDepth);
+        const fillBoost = isHead ? 1.25 : 1.0;
+        const aFill = Math.min(0.65, state.fillAlpha * fillBoost);
+        if (state.fillStyle === 'flat') {
+          ctx.fillStyle = rgba(color, aFill);
+        } else if (state.fillStyle === 'radial-center') {
+          const g = ctx.createRadialGradient(radius * 0.15, 0, radius * 0.1, 0, 0, radius);
+          g.addColorStop(0, rgba(color, Math.min(1, aFill * 1.5)));
+          g.addColorStop(1, rgba(color, aFill * 0.35));
+          ctx.fillStyle = g;
+        } else if (state.fillStyle === 'radial-rim') {
+          const g = ctx.createRadialGradient(0, 0, radius * 0.12, 0, 0, radius);
+          g.addColorStop(0, rgba(color, aFill * 0.1));
+          g.addColorStop(0.7, rgba(color, aFill * 0.48));
+          g.addColorStop(1, rgba(color, Math.min(1, aFill * 1.45)));
+          ctx.fillStyle = g;
+        } else {
+          const g = ctx.createLinearGradient(-radius, 0, radius, 0);
+          g.addColorStop(0, rgba(color, aFill * 0.55));
+          g.addColorStop(1, rgba(color, Math.min(1, aFill * 1.45)));
+          ctx.fillStyle = g;
+        }
+        ctx.fill();
+
+        if (state.specularAlpha > 0.01) {
+          ctx.clip();
+          ctx.beginPath();
+          ctx.arc(0, 0, radius - state.borderWidth * 0.85, -0.75, 0.75);
+          ctx.strokeStyle = `rgba(255, 255, 255, ${state.specularAlpha * 0.9})`;
+          ctx.lineWidth = 2;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Bordo esterno nitido
+      traceLocalBurstShape(radius, shape, state.burstConcaveDepth);
+      ctx.lineWidth = isHead ? state.borderWidth + 0.6 : state.borderWidth;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+
+      // Bordo interno hairline opzionale (segue anche la forma concava!)
+      if (state.innerRing) {
+        traceLocalBurstShape(radius * state.innerRingRatio, shape, state.burstConcaveDepth * 0.85);
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = rgba(color, state.innerRingAlpha);
+        ctx.stroke();
+      }
+
+      // Iconografia interna direzionale / Start
+      const innerShift = shape === 'concave' ? radius * state.burstConcaveDepth * 0.28 : 0;
+
+      if (isHead && state.burstHeadStyle === 'launch-arrow') {
+        // Freccia di lancio pulita dentro lo Start rivolta verso il 2° nodo
+        const s = radius * 0.32;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.65, 0);
+        ctx.lineTo(s * 0.75, 0);
+        ctx.moveTo(s * 0.1, -s * 0.65);
+        ctx.lineTo(s * 0.75, 0);
+        ctx.lineTo(s * 0.1, s * 0.65);
+        ctx.stroke();
+      } else if (state.burstHeadStyle === 'numbered') {
+        // Numerazione minimale 1, 2, 3... dritta rispetto allo schermo
+        ctx.save();
+        ctx.translate(innerShift, 0);
+        ctx.rotate(-tangentRad);
+        ctx.fillStyle = isHead ? '#ffffff' : rgba(color, 0.95);
+        ctx.font = `700 ${Math.round(radius * (isHead ? 0.56 : 0.48))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(index + 1), 0, 1);
+        ctx.restore();
+      } else if (shape === 'chevron-disc') {
+        const s = radius * 0.28;
+        ctx.strokeStyle = isHead ? '#ffffff' : color;
+        ctx.lineWidth = isHead ? 2.6 : 2.1;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.35, -s * 0.85);
+        ctx.lineTo(s * 0.55, 0);
+        ctx.lineTo(-s * 0.35, s * 0.85);
+        ctx.stroke();
+      } else {
+        // Nucleo minimale spostato leggermente in avanti nei nodi concavi per centratura ottica
+        ctx.beginPath();
+        ctx.arc(innerShift, 0, isHead ? Math.max(4.5, state.coreSizePx) : Math.max(2.5, state.coreSizePx * 0.68), 0, Math.PI * 2);
+        if (state.coreStyle === 'ring' && !isHead) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = isHead ? '#ffffff' : color;
+          ctx.fill();
+        }
+      }
+
+      ctx.restore();
     }
 
     function getTargetColor(item) {
@@ -1020,20 +1723,68 @@
         ctx.fillStyle = 'rgba(244, 247, 255, 0.45)';
         ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(item.label, item.id === 'doubleL' ? width * 0.335 : x, y + radius + 18);
+        const doubleMidX = viewMode === 'all' ? width * 0.295 : width * 0.335;
+        ctx.fillText(item.label, item.id === 'doubleL' ? doubleMidX : x, y + radius + 18);
         ctx.restore();
       }
+    }
+
+    function spawnBurstLinkEffect(fromNode, toNode) {
+      effects.push({
+        kind: 'burstLink',
+        x1: fromNode.x,
+        y1: fromNode.y,
+        x2: toNode.x,
+        y2: toNode.y,
+        createdAt: performance.now(),
+        durationMs: 240,
+      });
+    }
+
+    function spawnBurstCompleteEffect(allNodes) {
+      effects.push({
+        kind: 'burstComplete',
+        points: allNodes.map((n) => ({ x: n.x, y: n.y })),
+        createdAt: performance.now(),
+        durationMs: 380,
+      });
+    }
+
+    function consumeNextBurstNode(nodes) {
+      if (burstConsumedCount >= nodes.length) return false;
+      const idx = burstConsumedCount;
+      const node = nodes[idx];
+      const prev = idx > 0 ? nodes[idx - 1] : null;
+      burstConsumedCount += 1;
+
+      const isLast = burstConsumedCount >= nodes.length;
+      spawnTestHit(
+        { x: node.x, y: node.y, type: 'burst', customLabel: isLast ? 'CHAIN!' : '' },
+        'perfect',
+        node.radius
+      );
+      if (prev) {
+        spawnBurstLinkEffect(prev, node);
+      }
+      if (isLast) {
+        spawnBurstCompleteEffect(nodes);
+        burstResetAt = performance.now() + 720;
+      }
+      return true;
     }
 
     function spawnTestHit(item, grade, radius) {
       const now = performance.now();
       const isPerfect = grade === 'perfect';
       effects.push({
+        kind: 'hit',
         x: item.x,
         y: item.y,
         grade,
         radius,
         isSwipe: item.type === 'swipe',
+        isBurst: item.type === 'burst',
+        customLabel: item.customLabel,
         angleRad: item.angleRad || 0,
         createdAt: now,
         durationMs: isPerfect ? 340 : 280,
@@ -1049,6 +1800,55 @@
           continue;
         }
         const fade = 1 - t;
+
+        if (fx.kind === 'burstLink') {
+          const headT = Math.min(1, t * 2.8);
+          const tailT = Math.max(0, Math.min(1, (t - 0.12) * 1.15));
+          const sx = fx.x1 + (fx.x2 - fx.x1) * tailT;
+          const sy = fx.y1 + (fx.y2 - fx.y1) * tailT;
+          const ex = fx.x1 + (fx.x2 - fx.x1) * headT;
+          const ey = fx.y1 + (fx.y2 - fx.y1) * headT;
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.globalAlpha = fade * 0.92;
+          ctx.strokeStyle = state.colors.burstHead;
+          ctx.lineWidth = Math.max(2, state.burstTrackWidth * (0.65 + 0.6 * fade));
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+          ctx.globalAlpha = fade;
+          ctx.strokeStyle = '#fef3c7';
+          ctx.lineWidth = Math.max(1.2, 2.8 * fade);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+          ctx.restore();
+          continue;
+        }
+
+        if (fx.kind === 'burstComplete') {
+          if (fx.points.length >= 2) {
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            traceSmoothPoints(fx.points);
+            ctx.globalAlpha = (fade ** 1.35) * 0.72;
+            ctx.strokeStyle = state.colors.burstHead;
+            ctx.lineWidth = state.burstTrackWidth * (1.2 + 1.1 * t);
+            ctx.stroke();
+
+            traceSmoothPoints(fx.points);
+            ctx.globalAlpha = (fade ** 1.35) * 0.95;
+            ctx.strokeStyle = '#fef08a';
+            ctx.lineWidth = Math.max(1.5, 4.2 * fade);
+            ctx.stroke();
+            ctx.restore();
+          }
+          continue;
+        }
+
         const isPerfect = fx.grade === 'perfect';
         const mainColor = isPerfect ? '#34d399' : '#38bdf8';
         const flashColor = isPerfect ? '#fef3c7' : '#7dd3fc';
@@ -1122,14 +1922,16 @@
         }
 
         // Pop testuale minimale (~250ms)
-        if (t < 0.75) {
+        const labelText =
+          fx.customLabel !== undefined ? fx.customLabel : isPerfect ? 'PERFECT' : 'GOOD';
+        if (labelText && t < 0.75) {
           const tl = t / 0.75;
           ctx.globalAlpha = (1 - tl) * (isPerfect ? 1 : 0.78);
-          ctx.fillStyle = mainColor;
+          ctx.fillStyle = fx.customLabel === 'CHAIN!' ? '#fef08a' : mainColor;
           ctx.font = `700 ${isPerfect ? 13 : 11}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(isPerfect ? 'PERFECT' : 'GOOD', fx.x, fx.y - 20 * (1 - (1 - tl) ** 2));
+          ctx.fillText(labelText, fx.x, fx.y - 20 * (1 - (1 - tl) ** 2));
         }
 
         ctx.restore();
@@ -1143,17 +1945,55 @@
         ringClockMs += dt * 1000;
       }
 
+      if (burstResetAt !== null && wallNow >= burstResetAt) {
+        burstConsumedCount = 0;
+        burstResetAt = null;
+      }
+
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawBackground();
 
       const { radius, items } = getShowcaseTargets();
-      drawDoubleLink(items[2], items[3]);
+      const doubleL = items.find((it) => it.id === 'doubleL');
+      const doubleR = items.find((it) => it.id === 'doubleR');
+      if (doubleL && doubleR) {
+        drawDoubleLink(doubleL, doubleR);
+      }
 
       const cycleMs = 1350;
       for (const item of items) {
         const raw = ((ringClockMs / cycleMs) + item.phaseOffset) % 1;
         const progress = 1 - raw;
         drawTargetCircle(item, radius, progress);
+      }
+
+      // Disegna Burst-Arc preview (in vista 'all' o 'burst')
+      const { nodes: burstNodes } = getBurstShowcaseNodes();
+      if (burstNodes.length > 0) {
+        const activeNodes = burstNodes.slice(burstConsumedCount);
+        drawBurstTrack(activeNodes, wallNow);
+
+        // Disegna prima la coda e per ultimo il nodo Start così resta sempre in primo piano
+        for (let i = activeNodes.length - 1; i >= 0; i -= 1) {
+          const node = activeNodes[i];
+          const isHead = i === 0;
+          const raw = ((ringClockMs / cycleMs) - node.index * 0.1 + 10) % 1;
+          const progress = 1 - raw;
+          drawBurstNode(node, isHead, progress, wallNow);
+        }
+
+        // Etichetta contestuale + badge direzione
+        ctx.save();
+        ctx.fillStyle = 'rgba(153, 246, 228, 0.62)';
+        ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        const labelX = viewMode === 'burst' ? width * 0.5 : width * 0.74;
+        ctx.fillText(
+          `BURST ARC (${burstSweepUp ? '↑ dal basso' : '↓ dall’alto'})`,
+          labelX,
+          height - 10
+        );
+        ctx.restore();
       }
 
       drawTestEffects(wallNow);
@@ -1172,9 +2012,54 @@
       ['approachLineWidth', ' px'],
       ['approachAlpha', ''],
       ['coreSizePx', ' px'],
+      ['burstConcaveDepth', ''],
+      ['burstHeadScale', 'x'],
+      ['burstTailScale', 'x'],
+      ['burstTaper', ''],
+      ['burstQueuedAlpha', ''],
+      ['burstTrackWidth', ' px'],
+      ['burstFlowSpeed', 'x'],
     ];
 
     const CHIP_GROUPS = [
+      {
+        containerId: 'burst-shape-group',
+        key: 'burstTailShape',
+        options: [
+          ['concave', 'Concavo'],
+          ['teardrop', 'Goccia'],
+          ['chevron-disc', 'Chevron'],
+          ['circle', 'Cerchio'],
+        ],
+      },
+      {
+        containerId: 'burst-scope-group',
+        key: 'burstShapeScope',
+        options: [
+          ['tail-only', 'Solo dal 2° nodo'],
+          ['all', 'Tutti i nodi'],
+        ],
+      },
+      {
+        containerId: 'burst-head-group',
+        key: 'burstHeadStyle',
+        options: [
+          ['launch-arrow', 'Freccia Start'],
+          ['ring-pulse', 'Halo Pulse'],
+          ['beacon', 'Beacon'],
+          ['numbered', '1-2-3'],
+        ],
+      },
+      {
+        containerId: 'burst-track-group',
+        key: 'burstTrackStyle',
+        options: [
+          ['animated-flow', 'Flusso'],
+          ['tapered', 'Rastremata'],
+          ['dashed-flow', 'Tratteggio'],
+          ['ribbon', 'Nastro'],
+        ],
+      },
       {
         containerId: 'fill-style-group',
         key: 'fillStyle',
@@ -1243,6 +2128,10 @@
       ticksBtn.textContent = state.cardinalTicks ? 'ON' : 'OFF';
       ticksBtn.classList.toggle('active', state.cardinalTicks);
 
+      const chevBtn = document.getElementById('toggle-burstChevrons');
+      chevBtn.textContent = state.burstChevrons ? 'ON' : 'OFF';
+      chevBtn.classList.toggle('active', state.burstChevrons);
+
       for (const group of CHIP_GROUPS) {
         document
           .querySelectorAll(`#${group.containerId} .chip`)
@@ -1253,6 +2142,8 @@
       document.getElementById('color-right').value = state.colors.right;
       document.getElementById('color-double').value = state.colors.double;
       document.getElementById('color-swipe').value = state.colors.swipe;
+      document.getElementById('color-burstHead').value = state.colors.burstHead;
+      document.getElementById('color-burstTail').value = state.colors.burstTail;
 
       jsonPreview.textContent = JSON.stringify(state, null, 2);
     }
@@ -1274,6 +2165,11 @@
       syncUI();
     });
 
+    document.getElementById('toggle-burstChevrons').addEventListener('click', () => {
+      state.burstChevrons = !state.burstChevrons;
+      syncUI();
+    });
+
     for (const group of CHIP_GROUPS) {
       const el = document.getElementById(group.containerId);
       for (const [value, label] of group.options) {
@@ -1289,6 +2185,25 @@
         el.appendChild(btn);
       }
     }
+
+    // Burst quick-presets
+    const burstPresetsEl = document.getElementById('burst-presets');
+    Object.entries(BURST_PRESETS).forEach(([id, preset]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'burst-preset-btn' + (id === 'concaveFlow' ? ' selected' : '');
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => {
+        document
+          .querySelectorAll('.burst-preset-btn')
+          .forEach((b) => b.classList.remove('selected'));
+        btn.classList.add('selected');
+        const { label, ...params } = preset;
+        Object.assign(state, params);
+        syncUI();
+      });
+      burstPresetsEl.appendChild(btn);
+    });
 
     // Presets
     const presetsEl = document.getElementById('presets');
@@ -1322,13 +2237,15 @@
           right: pal.right,
           double: pal.double,
           swipe: pal.swipe,
+          burstHead: pal.burstHead,
+          burstTail: pal.burstTail,
         };
         syncUI();
       });
       paletteGroup.appendChild(btn);
     });
 
-    ['left', 'right', 'double', 'swipe'].forEach((key) => {
+    ['left', 'right', 'double', 'swipe', 'burstHead', 'burstTail'].forEach((key) => {
       document.getElementById('color-' + key).addEventListener('input', (e) => {
         state.colors[key] = e.target.value;
         document.querySelectorAll('#palette-group .chip').forEach((b) => b.classList.remove('active'));
@@ -1336,7 +2253,7 @@
       });
     });
 
-    // Stage buttons & canvas tap interaction
+    // Stage buttons & canvas tap/drag interaction
     const playBtn = document.getElementById('btn-play');
     playBtn.addEventListener('click', () => {
       animateRings = !animateRings;
@@ -1350,9 +2267,65 @@
       armedBtn.classList.toggle('active', previewArmed);
     });
 
+    document.querySelectorAll('#view-mode-group .mini-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        viewMode = btn.dataset.view;
+        burstConsumedCount = 0;
+        burstResetAt = null;
+        document
+          .querySelectorAll('#view-mode-group .mini-btn')
+          .forEach((b) => b.classList.toggle('burst-active', b.dataset.view === viewMode));
+      });
+    });
+
+    const dirBtn = document.getElementById('btn-burst-dir');
+    dirBtn.addEventListener('click', () => {
+      burstSweepUp = !burstSweepUp;
+      burstConsumedCount = 0;
+      burstResetAt = null;
+      dirBtn.textContent = burstSweepUp ? 'Dir: ↑ Su' : 'Dir: ↓ Giù';
+    });
+
+    const nodesBtn = document.getElementById('btn-burst-nodes');
+    nodesBtn.addEventListener('click', () => {
+      burstNodeCount = burstNodeCount >= 5 ? 3 : burstNodeCount + 1;
+      burstConsumedCount = 0;
+      burstResetAt = null;
+      nodesBtn.textContent = `Nodi: ${burstNodeCount}`;
+    });
+
+    function runAutoSweepDemo() {
+      if (viewMode === 'classic') {
+        viewMode = 'burst';
+        document
+          .querySelectorAll('#view-mode-group .mini-btn')
+          .forEach((b) => b.classList.toggle('burst-active', b.dataset.view === viewMode));
+      }
+      if (autoSweepTimer) {
+        clearInterval(autoSweepTimer);
+        autoSweepTimer = null;
+      }
+      burstConsumedCount = 0;
+      burstResetAt = null;
+      const step = () => {
+        const { nodes } = getBurstShowcaseNodes();
+        if (!consumeNextBurstNode(nodes)) {
+          clearInterval(autoSweepTimer);
+          autoSweepTimer = null;
+        }
+      };
+      step();
+      autoSweepTimer = setInterval(step, 85);
+    }
+
+    document.getElementById('btn-burst-sweep').addEventListener('click', runAutoSweepDemo);
+
     document.getElementById('btn-perfect').addEventListener('click', () => {
       const { radius, items } = getShowcaseTargets();
       items.forEach((it) => spawnTestHit(it, 'perfect', radius));
+      if (viewMode !== 'classic') {
+        runAutoSweepDemo();
+      }
     });
 
     document.getElementById('btn-good').addEventListener('click', () => {
@@ -1360,12 +2333,50 @@
       items.forEach((it) => spawnTestHit(it, 'good', radius));
     });
 
+    function distToSegment(px, py, ax, ay, bx, by) {
+      const vx = bx - ax;
+      const vy = by - ay;
+      const lenSq = vx * vx + vy * vy;
+      if (lenSq <= 1e-5) return Math.hypot(px - ax, py - ay);
+      const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / lenSq));
+      return Math.hypot(px - (ax + vx * t), py - (ay + vy * t));
+    }
+
+    function tryBurstPreviewHit(px, py, prevPos) {
+      const { nodes } = getBurstShowcaseNodes();
+      if (nodes.length === 0 || burstConsumedCount >= nodes.length) return false;
+      let hitAny = false;
+      for (let guard = 0; guard < nodes.length; guard += 1) {
+        const head = nodes[burstConsumedCount];
+        if (!head) break;
+        const d = prevPos
+          ? distToSegment(head.x, head.y, prevPos.x, prevPos.y, px, py)
+          : Math.hypot(px - head.x, py - head.y);
+        if (d <= head.radius * 1.45 + 14) {
+          consumeNextBurstNode(nodes);
+          hitAny = true;
+        } else {
+          break;
+        }
+      }
+      return hitAny;
+    }
+
     canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const rect = canvas.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
+
+      burstDraggingPointerId = e.pointerId;
+      burstLastPointerPos = { x: px, y: py };
+
+      if (tryBurstPreviewHit(px, py, null)) {
+        return;
+      }
+
       const { radius, items } = getShowcaseTargets();
+      if (items.length === 0) return;
       let closest = items[0];
       let minDist = Infinity;
       for (const it of items) {
@@ -1379,6 +2390,25 @@
         spawnTestHit(closest, e.shiftKey ? 'good' : 'perfect', radius);
       }
     });
+
+    window.addEventListener('pointermove', (e) => {
+      if (burstDraggingPointerId !== e.pointerId) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      tryBurstPreviewHit(px, py, burstLastPointerPos);
+      burstLastPointerPos = { x: px, y: py };
+    });
+
+    function clearBurstDrag(e) {
+      if (burstDraggingPointerId === e.pointerId) {
+        burstDraggingPointerId = null;
+        burstLastPointerPos = null;
+      }
+    }
+
+    window.addEventListener('pointerup', clearBurstDrag);
+    window.addEventListener('pointercancel', clearBurstDrag);
 
     // Copy JSON
     const copyBtn = document.getElementById('btn-copy');
