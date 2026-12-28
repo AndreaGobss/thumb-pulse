@@ -86,6 +86,22 @@
               <span class="mode-desc" data-mode-subtitle="arcade">Swishhh</span>
               <span id="mode-meta-arcade" class="mode-meta" hidden></span>
             </button>
+
+            <button
+              id="mode-btn-hardcore"
+              class="mode-card mode-card-full"
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-mode="hardcore"
+            >
+              <span class="mode-card-header">
+                <span class="mode-name" data-mode-label="hardcore">Hardcore</span>
+                <span class="mode-dot mode-dot-hardcore" aria-hidden="true"></span>
+              </span>
+              <span class="mode-desc" data-mode-subtitle="hardcore">Nessuna tregua · Escalation continua</span>
+              <span id="mode-meta-hardcore" class="mode-meta" hidden></span>
+            </button>
           </div>
 
           <button id="play-btn" class="btn btn-primary btn-lg" type="button">
@@ -176,7 +192,7 @@
         </div>
       </section>
 
-      <!-- Overlay Game Over (solo Arcade) -->
+      <!-- Overlay Game Over (Arcade / Hardcore) -->
       <section
         id="gameover-overlay"
         class="overlay modal-overlay"
@@ -187,7 +203,10 @@
       >
         <div class="panel panel-gameover">
           <header class="gameover-header">
-            <span id="gameover-new-best" class="new-best-badge" hidden>Nuovo Record</span>
+            <div class="gameover-badges">
+              <span id="gameover-mode-pill" class="mode-pill">Arcade</span>
+              <span id="gameover-new-best" class="new-best-badge" hidden>Nuovo Record</span>
+            </div>
             <h2 id="gameover-title" class="panel-title">Game Over</h2>
           </header>
 
@@ -196,7 +215,7 @@
             <span id="gameover-score" class="score-hero-value">0</span>
           </div>
 
-          <div class="stats-grid">
+          <div id="gameover-stats-grid" class="stats-grid">
             <div class="stat-box">
               <span class="stat-label">Best</span>
               <span id="gameover-best" class="stat-value">0</span>
@@ -206,8 +225,12 @@
               <span id="gameover-combo" class="stat-value">0x</span>
             </div>
             <div class="stat-box">
-              <span class="stat-label">Onda</span>
+              <span id="gameover-third-label" class="stat-label">Onda</span>
               <span id="gameover-wave" class="stat-value">1</span>
+            </div>
+            <div id="gameover-duration-box" class="stat-box" hidden>
+              <span class="stat-label">Durata</span>
+              <span id="gameover-duration" class="stat-value">0:00</span>
             </div>
           </div>
 

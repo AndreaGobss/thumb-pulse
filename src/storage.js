@@ -31,6 +31,9 @@ function getDefaultData() {
       arcadeBestScore: 0,
       arcadeBestCombo: 0,
       arcadeGamesPlayed: 0,
+      hardcoreBestScore: 0,
+      hardcoreBestCombo: 0,
+      hardcoreGamesPlayed: 0,
       zenBestCombo: 0,
     },
   };
@@ -70,6 +73,9 @@ export function createStorage() {
             arcadeBestScore: toNonNegativeInt(rawStats.arcadeBestScore),
             arcadeBestCombo: toNonNegativeInt(rawStats.arcadeBestCombo),
             arcadeGamesPlayed: toNonNegativeInt(rawStats.arcadeGamesPlayed),
+            hardcoreBestScore: toNonNegativeInt(rawStats.hardcoreBestScore),
+            hardcoreBestCombo: toNonNegativeInt(rawStats.hardcoreBestCombo),
+            hardcoreGamesPlayed: toNonNegativeInt(rawStats.hardcoreGamesPlayed),
             zenBestCombo: toNonNegativeInt(rawStats.zenBestCombo),
           },
         };
@@ -146,6 +152,26 @@ export function createStorage() {
     };
   }
 
+  function recordHardcoreResult({ score, maxCombo }) {
+    const safeScore = toNonNegativeInt(score);
+    const safeCombo = toNonNegativeInt(maxCombo);
+    const isNewBest = safeScore > 0 && safeScore > cache.stats.hardcoreBestScore;
+
+    cache.stats.hardcoreGamesPlayed += 1;
+    if (safeScore > cache.stats.hardcoreBestScore) {
+      cache.stats.hardcoreBestScore = safeScore;
+    }
+    if (safeCombo > cache.stats.hardcoreBestCombo) {
+      cache.stats.hardcoreBestCombo = safeCombo;
+    }
+
+    persist();
+    return {
+      isNewBest,
+      stats: getStats(),
+    };
+  }
+
   function recordZenCombo(maxCombo) {
     const safeCombo = toNonNegativeInt(maxCombo);
     if (safeCombo > cache.stats.zenBestCombo) {
@@ -160,6 +186,7 @@ export function createStorage() {
     getStats,
     updateSettings,
     recordArcadeResult,
+    recordHardcoreResult,
     recordZenCombo,
   };
 }

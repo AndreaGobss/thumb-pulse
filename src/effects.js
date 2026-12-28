@@ -73,12 +73,20 @@ export function createEffects() {
     };
   }
 
-  function createShake(now) {
+  function createShake(now, { modeId } = {}) {
     const cfg = CONFIG.juice.shake;
     if (!cfg.enabled) {
       return null;
     }
-    return { startedAt: now, durationMs: cfg.durationMs, intensityPx: cfg.intensityPx };
+    const modeScale = cfg.modeScale?.[modeId] ?? 1;
+    if (modeScale <= 0) {
+      return null;
+    }
+    return {
+      startedAt: now,
+      durationMs: cfg.durationMs,
+      intensityPx: cfg.intensityPx * modeScale,
+    };
   }
 
   /** Testo floating minimale PERFECT / GOOD (~250 ms) / MISS (disattivabile da CONFIG.juice.floatingText). */
@@ -499,10 +507,17 @@ export function createEffects() {
       return;
     }
 
-    const span = Math.max(1, g.fullAtCombo - g.threshold);
+    const profile = g.modeProfile?.[state.modeId] || null;
+    const threshold = profile?.threshold ?? g.threshold;
+    const fullAtCombo = profile?.fullAtCombo ?? g.fullAtCombo;
+    const maxAlpha = profile?.maxAlpha ?? g.maxAlpha;
+    const pulseBoost = profile?.pulseBoost ?? g.pulseBoost;
+    const easePerSecond = profile?.easePerSecond ?? g.easePerSecond;
+
+    const span = Math.max(1, fullAtCombo - threshold);
     const targetLevel =
-      state.combo >= g.threshold ? clamp((state.combo - g.threshold + 1) / span, 0, 1) : 0;
-    comboGlowLevel += (targetLevel - comboGlowLevel) * clamp(g.easePerSecond * dtSeconds, 0, 1);
+      state.combo >= threshold ? clamp((state.combo - threshold + 1) / span, 0, 1) : 0;
+    comboGlowLevel += (targetLevel - comboGlowLevel) * clamp(easePerSecond * dtSeconds, 0, 1);
 
     let pulse = 0;
     if (state.lastComboAt !== null) {
@@ -512,12 +527,15 @@ export function createEffects() {
       }
     }
 
-    const alpha = comboGlowLevel * (g.maxAlpha + pulse * g.pulseBoost);
+    const alpha = comboGlowLevel * (maxAlpha + pulse * pulseBoost);
     if (alpha < 0.004) {
       return;
     }
 
-    const rgb = CONFIG.colors.comboGlowRgb;
+    const rgb =
+      state.modeId === 'hardcore'
+        ? CONFIG.colors.comboGlowHardcoreRgb || CONFIG.colors.comboGlowRgb
+        : CONFIG.colors.comboGlowRgb;
     const innerRadius = Math.min(width, height) * g.innerRadiusRatio;
     const outerRadius = Math.hypot(width, height) / 2;
     const gradient = ctx.createRadialGradient(
@@ -572,7 +590,9 @@ export function createEffects() {
     const rgb =
       ms.modeId === 'zen'
         ? CONFIG.colors.milestonePulseZenRgb || CONFIG.colors.milestonePulseRgb
-        : CONFIG.colors.milestonePulseRgb;
+        : ms.modeId === 'hardcore'
+          ? CONFIG.colors.milestonePulseHardcoreRgb || CONFIG.colors.milestonePulseRgb
+          : CONFIG.colors.milestonePulseRgb;
 
     // Raggio orizzontale = margine laterale della comfort zone (0 overlap sui target)
     const rx = Math.max(8, width * CONFIG.comfortZone.marginX);
@@ -639,7 +659,8 @@ export function createEffects() {
       return;
     }
 
-    const alpha = (1 - age / dur) * 0.22;
+    const peakAlpha = state.modeId === 'hardcore' ? 0.28 : 0.22;
+    const alpha = (1 - age / dur) * peakAlpha;
     const rgb = CONFIG.colors.damageFlashRgb;
     const innerRadius = Math.min(width, height) * 0.42;
     const outerRadius = Math.hypot(width, height) / 2;

@@ -480,8 +480,8 @@ export function createAudio(initialSettings = {}) {
       chainTotal > 1 ? Math.max(0, Math.min(1, chainIndex / (chainTotal - 1))) : 1;
 
     // 1. Click cremoso ascendente nella catena persistente (warmthFilter -> master + delayInput)
-    const clickPitch = (bCfg.clickPitchStart ?? 0.98) + chainIndex * (bCfg.clickPitchStep ?? 0.075);
-    const clickGain = (v.burstNode ?? 0.84) * (perfect ? 1.0 : 0.86);
+    const clickPitch = (bCfg.clickPitchStart ?? 0.88) + chainIndex * (bCfg.clickPitchStep ?? 0.045);
+    const clickGain = (v.burstNode ?? 0.92) * (perfect ? 1.0 : 0.88);
     triggerClick({
       start,
       pitchMul: clickPitch,
@@ -490,24 +490,29 @@ export function createAudio(initialSettings = {}) {
       useJitter: false,
     });
 
-    // 2. Nota pentatonica ascendente (riserva l'ultima nota della scala per il chime di chiusura)
+    // 2. Corpo marimba caldo lungo la pentatonica bassa (G3–G4) con micro-bend d'attacco anti-beep
     const maxStepIndex = Math.max(0, scale.length - 2);
     const noteIndex = Math.min(maxStepIndex, Math.round(progress * maxStepIndex));
     const freq = scale[noteIndex];
-    const tonePeak = (bCfg.toneGain ?? 0.26) * (perfect ? 1.0 : 0.82);
+    const tonePeak = (bCfg.toneGain ?? 0.22) * (perfect ? 1.0 : 0.82);
 
     if (tonePeak > 0.001) {
       const osc = ctx.createOscillator();
       const filter = ctx.createBiquadFilter();
       const gain = ctx.createGain();
-      const attackSec = (bCfg.toneAttackMs || 6) / 1000;
-      const decaySec = (bCfg.toneDecayMs || 145) / 1000;
+      const attackSec = (bCfg.toneAttackMs || 7) / 1000;
+      const decaySec = (bCfg.toneDecayMs || 105) / 1000;
+      const bendRatio = bCfg.toneAttackBendRatio ?? 1.07;
+      const bendSec = (bCfg.toneAttackBendMs || 18) / 1000;
 
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.setValueAtTime(Math.max(40, freq * bendRatio), start);
+      if (bendRatio > 1.001) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, freq), start + bendSec);
+      }
 
       filter.type = 'lowpass';
-      filter.frequency.value = bCfg.toneLowpassHz || 1950;
+      filter.frequency.value = bCfg.toneLowpassHz || 920;
 
       gain.gain.setValueAtTime(SILENT_FLOOR, start);
       gain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, tonePeak), start + attackSec);
@@ -528,33 +533,50 @@ export function createAudio(initialSettings = {}) {
       osc.stop(start + decaySec + 0.025);
     }
 
-    // 3. Chime armonico finale al completamento perfetto (0 miss) della catena
+    // 3. Chiusura morbida "creamy bloom" al completamento senza miss: sub-thump tattile + quinta calda
     if (isComplete) {
       const isZen = modeId === 'zen';
       const modeScale = bCfg.modeChimeScale?.[modeId] ?? 1;
-      const chimePeak = (v.burstChime ?? 0.38) * modeScale;
+      const chimePeak = (v.burstChime ?? 0.28) * modeScale;
 
-      if (tier >= 1) {
-        triggerSubThump(start, 0.85);
+      const subPeak = (bCfg.subBloomGain ?? 0.22) * modeScale;
+      if (subPeak > 0.001) {
+        const subOsc = ctx.createOscillator();
+        const subGain = ctx.createGain();
+        const subDecay = (bCfg.subBloomDecayMs || 170) / 1000;
+
+        subOsc.type = 'sine';
+        subOsc.frequency.setValueAtTime(bCfg.subBloomHz || 122, start);
+        subOsc.frequency.exponentialRampToValueAtTime(bCfg.subBloomEndHz || 86, start + subDecay);
+
+        subGain.gain.setValueAtTime(SILENT_FLOOR, start);
+        subGain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, subPeak), start + 0.01);
+        subGain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, start + subDecay);
+
+        subOsc.connect(subGain);
+        subGain.connect(master);
+
+        subOsc.start(start);
+        subOsc.stop(start + subDecay + 0.025);
       }
 
       if (chimePeak > 0.001) {
-        const chimeStart = start + (bCfg.chimeStepMs || 42) / 1000;
-        const stepSec = ((bCfg.chimeStepMs || 42) * 0.72) / 1000;
-        const attackSec = (bCfg.chimeAttackMs || 10) / 1000;
-        const decaySec = (bCfg.chimeDecayMs || 280) / 1000;
+        const chimeStart = start + (bCfg.chimeStepMs || 36) / 1000;
+        const stepSec = ((bCfg.chimeStepMs || 36) * 0.78) / 1000;
+        const attackSec = (bCfg.chimeAttackMs || 12) / 1000;
+        const decaySec = (bCfg.chimeDecayMs || 240) / 1000;
         const chimeFreqs = [scale[Math.max(0, scale.length - 3)], scale[scale.length - 1]];
 
         const filter = ctx.createBiquadFilter();
         filter.type = 'lowpass';
         filter.frequency.value = isZen
-          ? bCfg.zenChimeLowpassHz || 1300
-          : bCfg.chimeLowpassHz || 1750;
+          ? bCfg.zenChimeLowpassHz || 780
+          : bCfg.chimeLowpassHz || 1020;
         filter.connect(master);
 
         if (delayInput && bCfg.delaySend > 0) {
           const sendGain = ctx.createGain();
-          sendGain.gain.value = bCfg.delaySend * 1.15;
+          sendGain.gain.value = bCfg.delaySend * 1.1;
           filter.connect(sendGain);
           sendGain.connect(delayInput);
         }
@@ -563,10 +585,11 @@ export function createAudio(initialSettings = {}) {
           const t0 = chimeStart + idx * stepSec;
           const osc = ctx.createOscillator();
           const gain = ctx.createGain();
-          const peak = chimePeak * (idx === 0 ? 0.82 : 1.0);
+          const peak = chimePeak * (idx === 0 ? 0.8 : 1.0);
 
           osc.type = 'sine';
-          osc.frequency.setValueAtTime(chimeFreq, t0);
+          osc.frequency.setValueAtTime(Math.max(40, chimeFreq * 1.03), t0);
+          osc.frequency.exponentialRampToValueAtTime(Math.max(40, chimeFreq), t0 + 0.016);
 
           gain.gain.setValueAtTime(SILENT_FLOOR, t0);
           gain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, peak), t0 + attackSec);

@@ -2,8 +2,8 @@
  * Unica fonte di verità per tutti i parametri di ThumbPulse.
  *
  * Struttura:
- * - `MODES`: preset completi per modalità (`zen` / `arcade`) usati dalle partite attive
- *   per timing, pattern, combo, energia (HP) e onde.
+ * - `MODES`: preset completi per modalità (`zen` / `arcade` / `hardcore`) usati dalle partite attive
+ *   per timing, pattern, meccaniche abilitate, combo, energia (HP), onde o scaling continuo.
  * - `CONFIG`: parametri condivisi/trasversali (rendering, comfort zone, target, swipe,
  *   scoring, colori + token UI, juice, audio, haptics, persistenza) e fallback sicuri.
  */
@@ -37,6 +37,12 @@ export const MODES = {
       swipeChance: 0.18,
       minSinglesBetweenDoubles: 3, // minimo di target singoli tra due double-tap
       doublePostDelayMultiplier: 1.2, // moltiplicatore pausa extra dopo una coppia double-tap
+    },
+    // Toggle configurabili per meccanica (false azzera il contributo e ri-normalizza le restanti)
+    mechanics: {
+      swipe: true,
+      doubleTap: true,
+      burstChain: true,
     },
     burst: {
       enabled: true,
@@ -99,6 +105,12 @@ export const MODES = {
       minSinglesBetweenDoubles: 1,
       doublePostDelayMultiplier: 1.12,
     },
+    // Toggle configurabili per meccanica (false azzera il contributo e ri-normalizza le restanti)
+    mechanics: {
+      swipe: true,
+      doubleTap: true,
+      burstChain: true,
+    },
     burst: {
       enabled: true,
       chance: 0.14, // probabilità base di burst-arc nelle onde di build-up
@@ -106,7 +118,7 @@ export const MODES = {
       maxNodes: 5,
       // Cadenza scattante: 3-5 nodi in un unico sweep rapido e soddisfacente (~160-320 ms)
       spacingMs: 100,
-      arcSpanRatio: 0.42, // estensione ergonomica lungo il movimento naturale del pollice
+      arcSpanRatio: 0.38, // estensione ergonomica lungo il movimento naturale del pollice
       dragRadiusMultiplier: 1.85, // moltiplicatore raggio di hit durante pointermove
       dragEarlyWindowMs: 210,
       // Cap massimo al danno HP cumulativo dai miss della stessa catena
@@ -119,22 +131,22 @@ export const MODES = {
     // Progressione a onde (ciclo = buildUpDurationMs + breatherDurationMs, funzione pura di gameTimeMs)
     waves: {
       enabled: true,
-      buildUpDurationMs: 18000,
+      buildUpDurationMs: 16000,
       // Allungamento progressivo del build-up onda dopo onda (step fisso, moltiplicatore o entrambi):
       // durata(k) = min(maxBuildUpDurationMs, buildUpDurationMs * waveBuildUpMultiplier^k + k * waveBuildUpStepMs)
-      waveBuildUpStepMs: 2500, // incremento fisso per onda in ms (0 per usare solo il moltiplicatore)
-      waveBuildUpMultiplier: 1, // moltiplicatore per onda (1 = crescita lineare pura, es. 1.08 per curva crescente)
+      waveBuildUpStepMs: 1000, // incremento fisso per onda in ms (0 per usare solo il moltiplicatore)
+      waveBuildUpMultiplier: 1.035, // moltiplicatore per onda (1 = crescita lineare pura, es. 1.08 per curva crescente)
       maxBuildUpDurationMs: 36000, // tetto massimo del build-up per evitare onde infinite
-      breatherDurationMs: 3500,
+      breatherDurationMs: 3000,
       // Accelerazione progressiva dentro il build-up della singola onda
-      intraWaveIntervalDeltaMs: -90,
-      intraWaveApproachDeltaMs: -45,
+      intraWaveIntervalDeltaMs: -100,
+      intraWaveApproachDeltaMs: -50,
       // Incremento base di velocità a ogni nuova onda
-      waveIntervalStepMs: -45,
-      waveApproachStepMs: -25,
+      waveIntervalStepMs: -60,
+      waveApproachStepMs: -40,
       // Limiti minimi per restare sempre leggibile e giocabile su mobile
-      minSpawnIntervalMs: 380,
-      minApproachTimeMs: 400,
+      minSpawnIntervalMs: 350,
+      minApproachTimeMs: 380,
       // Parametri della fase di respiro tra un'onda e la successiva
       breatherIntervalMultiplier: 1.25,
       breatherApproachBonusMs: 60,
@@ -150,6 +162,92 @@ export const MODES = {
       // Leggera compressione dello spacing dei burst nelle onde avanzate (mai illeggibile)
       waveBurstSpacingStepMs: -4,
       minBurstSpacingMs: 68,
+    },
+  },
+
+  hardcore: {
+    id: 'hardcore',
+    label: 'Hardcore',
+    subtitle: 'Nessuna tregua',
+    hasGameOver: true,
+    health: {
+      max: 100,
+      start: 100,
+      // Energia più severa: 3-4 errori ravvicinati portano al Game Over
+      missDamage: 30,
+      doubleMissDamage: 38,
+      burstNodeMissDamage: 14,
+      perfectHeal: 2.5,
+      goodHeal: 0.75,
+      doubleHealBonus: 1.2,
+      swipeHealBonus: 1.15,
+      burstNodeHealRatio: 0.35,
+      burstCompleteHealBonus: 3.0,
+      lowThreshold: 35,
+    },
+    combo: {
+      missMode: 'reset',
+      keepRatio: 0,
+      minLoss: 0,
+    },
+    timing: {
+      approachTimeMs: 560, // partenza più tesa rispetto ad Arcade (640 ms)
+      spawnIntervalMs: 640, // cadenza iniziale sostenuta (760 ms in Arcade)
+      initialDelayMs: 550,
+      perfectWindowMs: 58,
+      goodWindowMs: 155,
+      missWindowMs: 205,
+      doubleTapToleranceMs: 85,
+    },
+    patterns: {
+      alternationChance: 0.74,
+      doubleTapChance: 0.36,
+      swipeChance: 0.28,
+      minSinglesBetweenDoubles: 1,
+      doublePostDelayMultiplier: 1.08,
+    },
+    // Toggle configurabili per meccanica: mettere a false per disattivarle con ri-normalizzazione automatica
+    mechanics: {
+      swipe: true,
+      doubleTap: true,
+      burstChain: false,
+    },
+    burst: {
+      enabled: true,
+      chance: 0.16,
+      minNodes: 3,
+      maxNodes: 5,
+      spacingMs: 90,
+      arcSpanRatio: 0.38,
+      dragRadiusMultiplier: 1.85,
+      dragEarlyWindowMs: 195,
+      // Cap massimo al danno HP cumulativo dai miss della stessa catena
+      maxDamagePerChainArcade: 36,
+      disableInBreather: false,
+      minPatternsBetweenBursts: 2,
+      maxPatternsBetweenBursts: 6,
+      postChainDelayMultiplier: 1.1,
+    },
+    // Nessun riposo: waves disattivate, escalation continua pura in funzione di gameTimeMs
+    waves: null,
+    scaling: {
+      enabled: true,
+      // Tempo di run (ms) per raggiungere il 100% della rampa: u = clamp(gameTimeMs / rampDurationMs, 0, 1)
+      rampDurationMs: 75000,
+      // Esponente curva (p = u^curveExponent * capScale): < 1 rende l'accelerazione subito percepibile
+      curveExponent: 0.80,  
+      // Moltiplicatore tetto di intensità (0..1): consente tuning globale del cap senza riscrivere ogni target
+      capScale: 1.0,
+      // Valori target al cap (p = 1) e floor assoluti di sicurezza/leggibilità su mobile
+      capSpawnIntervalMs: 290,
+      minSpawnIntervalMs: 280,
+      capApproachTimeMs: 330,
+      minApproachTimeMs: 320,
+      // Crescita continua delle meccaniche speciali fino al cap (solo se attive in mechanics)
+      maxDoubleTapChance: 0.48,
+      maxSwipeChance: 0.38,
+      maxBurstChance: 0.22,
+      minBurstSpacingMs: 62,
     },
   },
 };
@@ -263,7 +361,7 @@ export const CONFIG = {
     maxNodes: 5,
     spacingMs: 85, // intervallo di base tra nodi consecutivi (ms)
     arcSpanRatio: 0.52, // frazione della comfort zone coperta dall'arco
-    arcCurveBendRatio: 0.42, // curvatura ergonomica verso l'arco naturale del pollice (0 = retta)
+    arcCurveBendRatio: 0.28, // curvatura ergonomica verso l'arco naturale del pollice (0 = retta)
     minNodeSpacingNormalized: 0.075, // distanza normalizzata minima garantita tra nodi adiacenti
     dragRadiusMultiplier: 1.65, // moltiplicatore raggio di hit durante pointermove
     dragEarlyWindowMs: 215, // margine anticipato (ms) per colpire nodi in drag continuo
@@ -400,10 +498,11 @@ export const CONFIG = {
       timeScale: 0, // 0 = freeze visivo puro, es. 0.15 = rallentamento leggero
       recoverMs: 36, // breve riallineamento fluido degli anelli al termine dell'hitstop
       freezeImpactEffects: true,
-      // Moltiplicatore per modalità: 0 ms in Zen di default, 1.0 in Arcade
+      // Moltiplicatore per modalità: 0 ms in Zen, 1.0 in Arcade, 1.25 in Hardcore (solo double/burstComplete)
       modeScale: {
         zen: 0,
         arcade: 1,
+        hardcore: 1.25,
       },
     },
     // Scia direzionale fluida lungo il vettore reale dello swipe confermato
@@ -426,10 +525,11 @@ export const CONFIG = {
       borderPulseMaxAlpha: 0.55, 
       comboBumpScale: 0.24, 
       comboBumpDurationMs: 320,
-      // Intensità visiva differenziata: più morbida e discreta in Zen rispetto ad Arcade
+      // Intensità visiva differenziata: morbida in Zen, piena in Arcade, leggermente più tesa in Hardcore
       modeIntensity: {
         zen: 0.45,
         arcade: 1.0,
+        hardcore: 1.2,
       },
     },
     // Alone sottile ai bordi quando la combo supera la soglia
@@ -442,6 +542,16 @@ export const CONFIG = {
       pulseDurationMs: 260,
       easePerSecond: 4, // velocità con cui il glow sale/scende
       innerRadiusRatio: 0.5, // raggio interno (rispetto al lato corto) dove l'alone è trasparente
+      // Override opzionali per modalità (l'innerRadiusRatio protegge sempre la comfort zone)
+      modeProfile: {
+        hardcore: {
+          threshold: 10,
+          fullAtCombo: 32,
+          maxAlpha: 0.19,
+          pulseBoost: 0.13,
+          easePerSecond: 5.5,
+        },
+      },
     },
     // Screen shake leggero, solo su double-tap, swipe e chiusura burst completa
     shake: {
@@ -452,6 +562,11 @@ export const CONFIG = {
       intensityPx: 10,
       durationMs: 150,
       frequencyHz: 28,
+      modeScale: {
+        zen: 1.0,
+        arcade: 1.0,
+        hardcore: 1.18,
+      },
     },
   },
 
@@ -481,8 +596,8 @@ export const CONFIG = {
       tapGood: 0.80,
       double: 0.92,
       swipe: 0.95,
-      burstNode: 0.84,
-      burstChime: 0.38,
+      burstNode: 0.92,
+      burstChime: 0.28,
       whoosh: 0,
       arm: 0.35,
       miss: 0.22,
@@ -527,27 +642,34 @@ export const CONFIG = {
       lowpassHz: 500,
     },
 
-    // Burst-arc: click ascendente + armonica pentatonica (C5–C6) e chime finale morbido
+    // Burst-arc: thock cremoso leggermente ascendente + marimba morbida in registro caldo (G3–G4)
     burst: {
-      // Scala pentatonica maggiore (Do5, Re5, Mi5, Sol5, La5, Do6) per progressione luminosa
-      pentatonicHz: [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5],
-      minStepSeparationSec: 0.032, // evita che due nodi colpiti quasi insieme si schiaccino nello stesso campione
-      clickPitchStart: 0.98,
-      clickPitchStep: 0.075,
-      toneGain: 0.26,
-      toneAttackMs: 6,
-      toneDecayMs: 145,
-      toneLowpassHz: 1950,
-      delaySend: 0.22,
-      // Chime di chiusura catena (intervallo di quinta/ottava morbido)
-      chimeStepMs: 42,
-      chimeAttackMs: 10,
-      chimeDecayMs: 280,
-      chimeLowpassHz: 1750,
-      zenChimeLowpassHz: 1300,
+      // Pentatonica maggiore calda e bassa (Sol3, La3, Si3, Re4, Mi4, Sol4): zero note stridule
+      pentatonicHz: [196.0, 220.0, 246.94, 293.66, 329.63, 392.0],
+      minStepSeparationSec: 0.036, // mantiene ogni colpo distinto e pastoso anche negli sweep velocissimi
+      clickPitchStart: 0.88, // parte leggermente più profondo del tap base e sale in modo naturale
+      clickPitchStep: 0.045,
+      toneGain: 0.22, // layer tonale caldo a supporto del thock (non copre mai il click cremoso)
+      toneAttackMs: 7,
+      toneDecayMs: 105, // decay asciutto stile legno/marimba così le raffiche restano pulite
+      toneAttackBendRatio: 1.07, // micro-glissando discendente all'attacco (elimina l'effetto "beep")
+      toneAttackBendMs: 18,
+      toneLowpassHz: 920,
+      delaySend: 0.18,
+      // Bloom di chiusura catena: sub-thump tattile + quinta calda (Re4 -> Sol4) molto filtrata
+      subBloomHz: 122,
+      subBloomEndHz: 86,
+      subBloomDecayMs: 170,
+      subBloomGain: 0.22,
+      chimeStepMs: 36,
+      chimeAttackMs: 12,
+      chimeDecayMs: 240,
+      chimeLowpassHz: 1020,
+      zenChimeLowpassHz: 780,
       modeChimeScale: {
         zen: 0.72,
         arcade: 1.0,
+        hardcore: 1.05,
       },
     },
 
@@ -570,6 +692,7 @@ export const CONFIG = {
       modeVolumeScale: {
         zen: 0.62,
         arcade: 1.0,
+        hardcore: 1.08,
       },
       delaySend: 0.28,
     },
@@ -648,11 +771,15 @@ export const CONFIG = {
     damageFlashRgb: '251, 113, 133',
     waveAccent: 'rgba(248, 250, 252, 0.65)',
     breatherAccent: '#34d399',
+    hardcoreAccent: '#fb7185',
+    hardcoreMaxAccent: '#facc15',
 
     // Triplette RGB (senza alpha) usate da glow di combo e pulse perimetrale delle milestone
     comboGlowRgb: '250, 204, 21',
+    comboGlowHardcoreRgb: '251, 113, 133',
     milestonePulseRgb: '250, 204, 21',
     milestonePulseZenRgb: '125, 211, 252',
+    milestonePulseHardcoreRgb: '251, 113, 133',
 
     // Token UI condivisi (applicati come CSS custom properties da ui.js)
     uiSurface: 'rgba(15, 20, 34, 0.84)',

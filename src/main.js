@@ -55,14 +55,21 @@ function bootstrap() {
     onPhaseChange(snapshot) {
       ui?.syncPhase(snapshot);
     },
-    onGameOver({ score, maxCombo, wave }) {
-      const { isNewBest, stats } = storage.recordArcadeResult({ score, maxCombo });
+    onGameOver({ modeId, score, maxCombo, wave, rampProgress, isAtCap, elapsedMs }) {
+      const isHardcore = modeId === 'hardcore';
+      const { isNewBest, stats } = isHardcore
+        ? storage.recordHardcoreResult({ score, maxCombo })
+        : storage.recordArcadeResult({ score, maxCombo });
       ui?.syncStats(stats);
       ui?.showGameOver({
+        modeId,
         score,
         maxCombo,
         wave,
-        bestScore: stats.arcadeBestScore,
+        rampProgress,
+        isAtCap,
+        elapsedMs,
+        bestScore: isHardcore ? stats.hardcoreBestScore : stats.arcadeBestScore,
         isNewBest,
       });
     },

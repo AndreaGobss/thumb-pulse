@@ -23,9 +23,10 @@ const SWIPE_DIRECTIONS = [
 ];
 
 /**
- * Generatore di pattern guidato dal preset di modalità (MODES.zen / MODES.arcade).
- * Produce tap singoli, swipe direzionali e double-tap simultanei dentro la comfort zone,
- * modulando intervalli, approach time e frequenze lungo le onde in modalità Arcade.
+ * Generatore di pattern guidato dal preset di modalità (MODES.zen / MODES.arcade / MODES.hardcore).
+ * Produce tap singoli, swipe direzionali, double-tap simultanei e catene burst dentro la comfort zone,
+ * modulando intervalli, approach time e frequenze tramite onde (Arcade) o scaling continuo (Hardcore)
+ * e rispettando i toggle `mechanics` con ri-normalizzazione O(1) e fallback garantito ai tap singoli.
  */
 export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMode) {
   let modeId = Object.prototype.hasOwnProperty.call(MODES, initialModeId)
@@ -56,6 +57,15 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     };
   }
 
+  function getMechanicsConfig(mode = getMode()) {
+    const m = mode.mechanics || {};
+    return {
+      swipe: m.swipe !== false,
+      doubleTap: m.doubleTap !== false,
+      burstChain: m.burstChain !== false,
+    };
+  }
+
   /**
    * Durata della fase build-up per l'onda `waveIndex` (0-based).
    * Supporta incremento fisso (`waveBuildUpStepMs`), moltiplicatore (`waveBuildUpMultiplier`) o entrambi,
@@ -74,28 +84,121 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
   }
 
   /**
-   * Calcola in forma pura lo stato dell'onda corrente a partire dal tempo di gioco
-   * (gameTimeMs). Non mantiene stato interno, quindi resta immune alle pause.
+   * Calcola in forma pura lo stato di difficoltà corrente (fisso in Zen, a onde in Arcade,
+   * scaling continuo fino a cap in Hardcore) a partire dal solo clock virtuale `gameTimeMs`.
+   * Non mantiene stato interno, quindi resta completamente immune alle pause.
    */
   function getWaveSnapshot(gameTimeMs) {
     const mode = getMode();
     const t = mode.timing;
     const p = mode.patterns;
     const w = mode.waves;
+    const s = mode.scaling;
     const b = getBurstConfig(mode);
+    const mech = getMechanicsConfig(mode);
+
+    // Modalità con scaling continuo fino a cap esplicito e senza fasi di riposo (es. Hardcore)
+    if ((!w || !w.enabled) && s && s.enabled) {
+      const safeTime = Math.max(0, gameTimeMs);
+      const rampDurationMs = Math.max(1000, s.rampDurationMs || 90000);
+      const rawProgress = clamp(safeTime / rampDurationMs, 0, 1);
+      const curveExponent = Math.max(0.1, s.curveExponent ?? 1);
+      const capScale = clamp(s.capScale ?? 1, 0, 1);
+      // Curva continua u^curveExponent * capScale: p cresce monotonicamente in [0, capScale]
+      const scaledProgress = rawProgress ** curveExponent * capScale;
+      const isAtCap = rawProgress >= 1;
+
+      const minInterval = Math.max(100, s.minSpawnIntervalMs ?? 280);
+      const capInterval = Math.max(minInterval, s.capSpawnIntervalMs ?? minInterval);
+      const spawnIntervalMs = Math.max(
+        minInterval,
+        t.spawnIntervalMs + (capInterval - t.spawnIntervalMs) * scaledProgress
+      );
+
+      const minApproach = Math.max(120, s.minApproachTimeMs ?? 320);
+      const capApproach = Math.max(minApproach, s.capApproachTimeMs ?? minApproach);
+      const approachTimeMs = Math.max(
+        minApproach,
+        t.approachTimeMs + (capApproach - t.approachTimeMs) * scaledProgress
+      );
+
+      const rawDouble = clamp(
+        p.doubleTapChance +
+          ((s.maxDoubleTapChance ?? p.doubleTapChance) - p.doubleTapChance) * scaledProgress,
+        0,
+        1
+      );
+      const rawSwipe = clamp(
+        p.swipeChance + ((s.maxSwipeChance ?? p.swipeChance) - p.swipeChance) * scaledProgress,
+        0,
+        1
+      );
+      const rawBurst = b.enabled
+        ? clamp(
+            b.chance + ((s.maxBurstChance ?? b.chance) - b.chance) * scaledProgress,
+            0,
+            1
+          )
+        : 0;
+      const minBurstSpacing = Math.max(40, s.minBurstSpacingMs ?? 60);
+      const burstSpacingMs = Math.max(
+        minBurstSpacing,
+        b.spacingMs + (minBurstSpacing - b.spacingMs) * scaledProgress
+      );
+
+      const allowBurst = Boolean(mech.burstChain && b.enabled && rawBurst > 0);
+      const allowDouble = Boolean(mech.doubleTap && rawDouble > 0);
+      const allowSwipe = Boolean(mech.swipe && rawSwipe > 0);
+
+      return {
+        wave: 1,
+        wavePhase: isAtCap ? 'max' : 'ramp',
+        rampProgress: rawProgress,
+        isAtCap,
+        spawnIntervalMs,
+        approachTimeMs,
+        doubleTapChance: allowDouble ? rawDouble : 0,
+        swipeChance: allowSwipe ? rawSwipe : 0,
+        burstChance: allowBurst ? rawBurst : 0,
+        nominalChances: {
+          burst: rawBurst,
+          doubleTap: rawDouble,
+          swipe: rawSwipe,
+        },
+        burstSpacingMs,
+        allowDouble,
+        allowSwipe,
+        allowBurst,
+      };
+    }
 
     if (!w || !w.enabled) {
+      const rawBurst = b.enabled ? clamp(b.chance, 0, 1) : 0;
+      const rawDouble = clamp(p.doubleTapChance, 0, 1);
+      const rawSwipe = clamp(p.swipeChance, 0, 1);
+      const allowBurst = Boolean(mech.burstChain && b.enabled && rawBurst > 0);
+      const allowDouble = Boolean(mech.doubleTap && rawDouble > 0);
+      const allowSwipe = Boolean(mech.swipe && rawSwipe > 0);
+
       return {
         wave: 1,
         wavePhase: 'steady',
+        rampProgress: 0,
+        isAtCap: false,
         spawnIntervalMs: t.spawnIntervalMs,
         approachTimeMs: t.approachTimeMs,
-        doubleTapChance: p.doubleTapChance,
-        swipeChance: p.swipeChance,
-        burstChance: b.enabled ? b.chance : 0,
+        doubleTapChance: allowDouble ? rawDouble : 0,
+        swipeChance: allowSwipe ? rawSwipe : 0,
+        burstChance: allowBurst ? rawBurst : 0,
+        nominalChances: {
+          burst: rawBurst,
+          doubleTap: rawDouble,
+          swipe: rawSwipe,
+        },
         burstSpacingMs: b.spacingMs,
-        allowDouble: true,
-        allowBurst: Boolean(b.enabled),
+        allowDouble,
+        allowSwipe,
+        allowBurst,
       };
     }
 
@@ -137,17 +240,20 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
 
     const baseInterval = t.spawnIntervalMs + waveIndex * w.waveIntervalStepMs;
     const baseApproach = t.approachTimeMs + waveIndex * w.waveApproachStepMs;
-    const waveDoubleChance = Math.min(
-      w.maxDoubleTapChance,
-      p.doubleTapChance + waveIndex * w.waveDoubleChanceStep
+    const waveDoubleChance = clamp(
+      Math.min(w.maxDoubleTapChance, p.doubleTapChance + waveIndex * w.waveDoubleChanceStep),
+      0,
+      1
     );
-    const waveSwipeChance = Math.min(
-      w.maxSwipeChance,
-      p.swipeChance + waveIndex * w.waveSwipeChanceStep
+    const waveSwipeChance = clamp(
+      Math.min(w.maxSwipeChance, p.swipeChance + waveIndex * w.waveSwipeChanceStep),
+      0,
+      1
     );
-    const waveBurstChance = Math.min(
-      w.maxBurstChance ?? b.chance,
-      b.chance + waveIndex * (w.waveBurstChanceStep ?? 0)
+    const waveBurstChance = clamp(
+      Math.min(w.maxBurstChance ?? b.chance, b.chance + waveIndex * (w.waveBurstChanceStep ?? 0)),
+      0,
+      1
     );
     const waveBurstSpacingMs = Math.max(
       w.minBurstSpacingMs ?? 65,
@@ -155,29 +261,50 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     );
 
     if (isBreather) {
-      const allowBurstInBreather = Boolean(b.enabled && !b.disableInBreather);
+      const rawDouble = w.disableDoublesInBreather ? 0 : waveDoubleChance * 0.5;
+      const rawSwipe = waveSwipeChance * w.breatherSwipeMultiplier;
+      const rawBurst = b.enabled && !b.disableInBreather ? waveBurstChance * 0.4 : 0;
+      const allowBurst = Boolean(mech.burstChain && rawBurst > 0);
+      const allowDouble = Boolean(mech.doubleTap && !w.disableDoublesInBreather && rawDouble > 0);
+      const allowSwipe = Boolean(mech.swipe && rawSwipe > 0);
+
       return {
         wave: waveIndex + 1,
         wavePhase: 'breather',
+        rampProgress: 0,
+        isAtCap: false,
         buildUpDurationMs: buildUpMs,
         spawnIntervalMs: Math.min(
           t.spawnIntervalMs * 1.15,
           Math.max(w.minSpawnIntervalMs, baseInterval) * w.breatherIntervalMultiplier
         ),
         approachTimeMs: Math.max(w.minApproachTimeMs, baseApproach + w.breatherApproachBonusMs),
-        doubleTapChance: w.disableDoublesInBreather ? 0 : waveDoubleChance * 0.5,
-        swipeChance: waveSwipeChance * w.breatherSwipeMultiplier,
-        burstChance: allowBurstInBreather ? waveBurstChance * 0.4 : 0,
+        doubleTapChance: allowDouble ? rawDouble : 0,
+        swipeChance: allowSwipe ? rawSwipe : 0,
+        burstChance: allowBurst ? rawBurst : 0,
+        nominalChances: {
+          burst: rawBurst,
+          doubleTap: rawDouble,
+          swipe: rawSwipe,
+        },
         burstSpacingMs: waveBurstSpacingMs,
-        allowDouble: !w.disableDoublesInBreather,
-        allowBurst: allowBurstInBreather,
+        allowDouble,
+        allowSwipe,
+        allowBurst,
       };
     }
 
     const buildProgress = clamp(inCycleMs / buildUpMs, 0, 1);
+    const rawBurst = b.enabled ? waveBurstChance : 0;
+    const allowBurst = Boolean(mech.burstChain && rawBurst > 0);
+    const allowDouble = Boolean(mech.doubleTap && waveDoubleChance > 0);
+    const allowSwipe = Boolean(mech.swipe && waveSwipeChance > 0);
+
     return {
       wave: waveIndex + 1,
       wavePhase: 'buildup',
+      rampProgress: 0,
+      isAtCap: false,
       buildUpDurationMs: buildUpMs,
       spawnIntervalMs: Math.max(
         w.minSpawnIntervalMs,
@@ -187,12 +314,18 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
         w.minApproachTimeMs,
         baseApproach + buildProgress * w.intraWaveApproachDeltaMs
       ),
-      doubleTapChance: waveDoubleChance,
-      swipeChance: waveSwipeChance,
-      burstChance: b.enabled ? waveBurstChance : 0,
+      doubleTapChance: allowDouble ? waveDoubleChance : 0,
+      swipeChance: allowSwipe ? waveSwipeChance : 0,
+      burstChance: allowBurst ? rawBurst : 0,
+      nominalChances: {
+        burst: rawBurst,
+        doubleTap: waveDoubleChance,
+        swipe: waveSwipeChance,
+      },
       burstSpacingMs: waveBurstSpacingMs,
-      allowDouble: true,
-      allowBurst: Boolean(b.enabled),
+      allowDouble,
+      allowSwipe,
+      allowBurst,
     };
   }
 
@@ -309,7 +442,7 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     const minSpacing = burstCfg.minNodeSpacingNormalized || 0.075;
     const minRequiredSpan = (nodeCount - 1) * minSpacing;
     const targetSpanY = clamp(
-      zoneH * (burstCfg.arcSpanRatio || 0.52),
+      zoneH * (burstCfg.arcSpanRatio || 0.20),
       Math.min(usableH, minRequiredSpan),
       usableH
     );
@@ -329,7 +462,7 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     const x2 = randomRange(outerMin, outerMax);
 
     const bendDir = side === 'left' ? 1 : -1;
-    const bendStrength = sideW * (burstCfg.arcCurveBendRatio || 0.42);
+    const bendStrength = sideW * (burstCfg.arcCurveBendRatio || 0.20);
     const midX = (x0 + x2) * 0.5;
     // Punto di controllo P1 leggermente spinto verso il bordo interno della fascia del pollice
     const x1 = clamp(midX + bendDir * (bendStrength + sideW * 0.35), minX, maxX);
@@ -440,6 +573,56 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     };
   }
 
+  /**
+   * Seleziona il tipo di pattern in O(1) a partire dai pesi nominali della cascata
+   * (burst -> double -> swipe -> tap), azzerando le meccaniche disattivate o in cooldown
+   * e ri-normalizzando proporzionalmente sulle meccaniche attive + tap.
+   * Garantisce sempre fallback deterministico a 'tap' (nessun ciclo né gap di spawn).
+   */
+  function pickPatternKind(snapshot, { canSpawnBurst, canSpawnDouble, canSpawnSwipe }) {
+    const nom = snapshot.nominalChances || {
+      burst: snapshot.burstChance,
+      doubleTap: snapshot.doubleTapChance,
+      swipe: snapshot.swipeChance,
+    };
+    const pb = clamp(nom.burst ?? 0, 0, 1);
+    const pd = clamp(nom.doubleTap ?? 0, 0, 1);
+    const ps = clamp(nom.swipe ?? 0, 0, 1);
+
+    const rawBurst = pb;
+    const rawDouble = (1 - pb) * pd;
+    const rawSwipe = (1 - pb) * (1 - pd) * ps;
+    const rawTap = Math.max(0, 1 - rawBurst - rawDouble - rawSwipe);
+
+    const wBurst = canSpawnBurst ? rawBurst : 0;
+    const wDouble = canSpawnDouble ? rawDouble : 0;
+    const wSwipe = canSpawnSwipe ? rawSwipe : 0;
+    const wTap = rawTap;
+
+    const totalWeight = wBurst + wDouble + wSwipe + wTap;
+    if (totalWeight <= 0) {
+      return 'tap';
+    }
+
+    let roll = Math.random() * totalWeight;
+    if (wBurst > 0) {
+      if (roll < wBurst) {
+        return 'burst';
+      }
+      roll -= wBurst;
+    }
+    if (wDouble > 0) {
+      if (roll < wDouble) {
+        return 'double';
+      }
+      roll -= wDouble;
+    }
+    if (wSwipe > 0 && roll < wSwipe) {
+      return 'swipe';
+    }
+    return 'tap';
+  }
+
   function next(gameNow) {
     const mode = getMode();
     const burstCfg = getBurstConfig(mode);
@@ -450,13 +633,22 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     const maxBetweenBursts =
       burstCfg.maxPatternsBetweenBursts ?? CONFIG.burst.maxPatternsBetweenBursts;
 
-    const canSpawnBurst = snapshot.allowBurst && patternsSinceBurst >= minBetweenBursts;
+    const canSpawnBurst =
+      snapshot.allowBurst && snapshot.burstChance > 0 && patternsSinceBurst >= minBetweenBursts;
+    // forceBurst rispetta sempre mechanics.burstChain e burstChance > 0
     const forceBurst =
       canSpawnBurst && maxBetweenBursts > 0 && patternsSinceBurst >= maxBetweenBursts;
-    // Valutato prima del double-tap (dopo il cooldown) così i double-tap frequenti non "affamano" il burst
-    const spawnBurst = forceBurst || (canSpawnBurst && Math.random() < snapshot.burstChance);
+    const canSpawnDouble =
+      snapshot.allowDouble &&
+      snapshot.doubleTapChance > 0 &&
+      singlesSinceDouble >= mode.patterns.minSinglesBetweenDoubles;
+    const canSpawnSwipe = snapshot.allowSwipe && snapshot.swipeChance > 0;
 
-    if (spawnBurst) {
+    const patternKind = forceBurst
+      ? 'burst'
+      : pickPatternKind(snapshot, { canSpawnBurst, canSpawnDouble, canSpawnSwipe });
+
+    if (patternKind === 'burst') {
       patternsSinceBurst = 0;
       // Azzera il contatore double per evitare un double-tap a ridosso della chiusura catena
       singlesSinceDouble = 0;
@@ -485,7 +677,7 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
           tangentNx: pos.tangentNx,
           tangentNy: pos.tangentNy,
           spawnTime: gameNow,
-          // Congelato allo spawn su ogni nodo per evitare salti tra fasi di onda
+          // Congelato allo spawn su ogni nodo per evitare salti tra fasi/ramp
           approachTimeMs: approachMs,
           hitTime: gameNow + approachMs + index * spacingMs,
         })
@@ -500,14 +692,12 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
         nextSpawnDelayMs: chainSpanMs + snapshot.spawnIntervalMs * postDelayMul,
         wave: snapshot.wave,
         wavePhase: snapshot.wavePhase,
+        rampProgress: snapshot.rampProgress,
+        isAtCap: snapshot.isAtCap,
       };
     }
 
-    const canSpawnDouble =
-      snapshot.allowDouble && singlesSinceDouble >= mode.patterns.minSinglesBetweenDoubles;
-    const spawnDouble = canSpawnDouble && Math.random() < snapshot.doubleTapChance;
-
-    if (spawnDouble) {
+    if (patternKind === 'double') {
       singlesSinceDouble = 0;
       patternsSinceBurst += 1;
       const pairId = nextPairId++;
@@ -539,6 +729,8 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
         nextSpawnDelayMs: snapshot.spawnIntervalMs * mode.patterns.doublePostDelayMultiplier,
         wave: snapshot.wave,
         wavePhase: snapshot.wavePhase,
+        rampProgress: snapshot.rampProgress,
+        isAtCap: snapshot.isAtCap,
       };
     }
 
@@ -546,9 +738,8 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
     patternsSinceBurst += 1;
     const side = pickNextSide();
     const pos = pickNormalizedPosition(side);
-    const spawnSwipe = Math.random() < snapshot.swipeChance;
 
-    if (spawnSwipe) {
+    if (patternKind === 'swipe') {
       const dir = pickSwipeDirection(pos);
       return {
         targets: [
@@ -567,6 +758,8 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
         nextSpawnDelayMs: snapshot.spawnIntervalMs,
         wave: snapshot.wave,
         wavePhase: snapshot.wavePhase,
+        rampProgress: snapshot.rampProgress,
+        isAtCap: snapshot.isAtCap,
       };
     }
 
@@ -578,8 +771,6 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
           pairId: null,
           nx: pos.nx,
           ny: pos.ny,
-          tangentNx: pos.tangentNx,
-          tangentNy: pos.tangentNy,
           spawnTime: gameNow,
           approachTimeMs: snapshot.approachTimeMs,
         }),
@@ -587,6 +778,8 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
       nextSpawnDelayMs: snapshot.spawnIntervalMs,
       wave: snapshot.wave,
       wavePhase: snapshot.wavePhase,
+      rampProgress: snapshot.rampProgress,
+      isAtCap: snapshot.isAtCap,
     };
   }
 

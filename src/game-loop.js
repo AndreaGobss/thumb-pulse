@@ -30,6 +30,8 @@ export function createGameLoop({
     maxHealth: null,
     wave: 1,
     wavePhase: 'steady',
+    rampProgress: 0,
+    isAtCap: false,
     targets: [],
     effects: [],
     // Screen shake in corso ({ startedAt, durationMs, intensityPx }) o null
@@ -104,6 +106,8 @@ export function createGameLoop({
       maxHealth: state.maxHealth,
       wave: state.wave,
       wavePhase: state.wavePhase,
+      rampProgress: state.rampProgress,
+      isAtCap: state.isAtCap,
       resuming: state.resuming,
       resumeStep: state.resumeStep,
     };
@@ -133,7 +137,7 @@ export function createGameLoop({
   }
 
   function triggerShake(now) {
-    const shake = effects.createShake(now);
+    const shake = effects.createShake(now, { modeId: state.modeId });
     if (shake) {
       state.shake = shake;
     }
@@ -302,6 +306,9 @@ export function createGameLoop({
       score: state.score,
       maxCombo: state.maxCombo,
       wave: state.wave,
+      rampProgress: state.rampProgress,
+      isAtCap: state.isAtCap,
+      elapsedMs: gameNow,
     });
     emitPhaseChange();
   }
@@ -853,10 +860,12 @@ export function createGameLoop({
   function update(gameNow) {
     const timing = getMode().timing;
 
-    // Aggiorna sempre onda corrente (anche tra uno spawn e il successivo)
+    // Aggiorna sempre onda / rampa corrente (anche tra uno spawn e il successivo)
     const waveSnap = patternGenerator.getWaveSnapshot(gameNow);
     state.wave = waveSnap.wave;
     state.wavePhase = waveSnap.wavePhase;
+    state.rampProgress = waveSnap.rampProgress ?? 0;
+    state.isAtCap = Boolean(waveSnap.isAtCap);
 
     // 1. Spawn nuovi pattern
     if (gameNow >= nextSpawnTime) {
@@ -878,6 +887,8 @@ export function createGameLoop({
       }
       state.wave = generated.wave;
       state.wavePhase = generated.wavePhase;
+      state.rampProgress = generated.rampProgress ?? state.rampProgress;
+      state.isAtCap = Boolean(generated.isAtCap);
       nextSpawnTime = gameNow + generated.nextSpawnDelayMs;
     }
 
@@ -1038,7 +1049,9 @@ export function createGameLoop({
     state.health = mode.health ? mode.health.start : null;
     state.maxHealth = mode.health ? mode.health.max : null;
     state.wave = 1;
-    state.wavePhase = mode.waves?.enabled ? 'buildup' : 'steady';
+    state.wavePhase = mode.waves?.enabled ? 'buildup' : mode.scaling?.enabled ? 'ramp' : 'steady';
+    state.rampProgress = 0;
+    state.isAtCap = false;
     state.targets = [];
     state.effects = [];
     state.shake = null;
@@ -1144,6 +1157,8 @@ export function createGameLoop({
     state.maxHealth = null;
     state.wave = 1;
     state.wavePhase = 'steady';
+    state.rampProgress = 0;
+    state.isAtCap = false;
     state.targets = [];
     state.effects = [];
     state.shake = null;

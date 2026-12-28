@@ -241,6 +241,11 @@ body {
   transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.12s ease, box-shadow 0.16s ease;
 }
 
+.mode-card-full {
+  grid-column: 1 / -1;
+  min-height: 86px;
+}
+
 .mode-card:active {
   transform: scale(0.97);
 }
@@ -255,6 +260,12 @@ body {
   border-color: var(--ui-accent-secondary);
   background: rgba(167, 139, 250, 0.13);
   box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.3), 0 10px 26px rgba(0, 0, 0, 0.28);
+}
+
+.mode-card[data-mode="hardcore"][aria-checked="true"] {
+  border-color: var(--ui-danger);
+  background: rgba(251, 113, 133, 0.13);
+  box-shadow: 0 0 0 1px rgba(251, 113, 133, 0.32), 0 10px 26px rgba(0, 0, 0, 0.32);
 }
 
 .mode-card-header {
@@ -284,6 +295,11 @@ body {
 .mode-dot-arcade {
   background: var(--ui-accent-secondary);
   box-shadow: 0 0 10px rgba(167, 139, 250, 0.7);
+}
+
+.mode-dot-hardcore {
+  background: var(--ui-danger);
+  box-shadow: 0 0 10px rgba(251, 113, 133, 0.75);
 }
 
 .mode-desc {
@@ -348,6 +364,24 @@ body {
   background: rgba(255, 255, 255, 0.08);
   color: var(--ui-accent);
   border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.mode-pill[data-mode="zen"] {
+  color: var(--ui-success);
+  border-color: rgba(52, 211, 153, 0.28);
+  background: rgba(52, 211, 153, 0.1);
+}
+
+.mode-pill[data-mode="arcade"] {
+  color: var(--ui-accent-secondary);
+  border-color: rgba(167, 139, 250, 0.28);
+  background: rgba(167, 139, 250, 0.12);
+}
+
+.mode-pill[data-mode="hardcore"] {
+  color: var(--ui-danger);
+  border-color: rgba(251, 113, 133, 0.35);
+  background: rgba(251, 113, 133, 0.14);
 }
 
 /* Impostazioni */
@@ -487,6 +521,14 @@ body {
   gap: 8px;
 }
 
+.gameover-badges {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .new-best-badge {
   padding: 4px 12px;
   border-radius: 999px;
@@ -528,6 +570,10 @@ body {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
+}
+
+.stats-grid.stats-grid-four {
+  grid-template-columns: repeat(2, 1fr);
 }
 
 .stat-box {

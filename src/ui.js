@@ -26,6 +26,7 @@ export function createUI({
     modeButtons: Array.from(document.querySelectorAll('.mode-card[data-mode]')),
     modeMetaZen: document.getElementById('mode-meta-zen'),
     modeMetaArcade: document.getElementById('mode-meta-arcade'),
+    modeMetaHardcore: document.getElementById('mode-meta-hardcore'),
     playBtn: document.getElementById('play-btn'),
 
     pauseOverlay: document.getElementById('pause-overlay'),
@@ -44,11 +45,16 @@ export function createUI({
     settingsCloseBtn: document.getElementById('settings-close-btn'),
 
     gameoverOverlay: document.getElementById('gameover-overlay'),
+    gameoverModePill: document.getElementById('gameover-mode-pill'),
     gameoverNewBest: document.getElementById('gameover-new-best'),
     gameoverScore: document.getElementById('gameover-score'),
+    gameoverStatsGrid: document.getElementById('gameover-stats-grid'),
     gameoverBest: document.getElementById('gameover-best'),
     gameoverCombo: document.getElementById('gameover-combo'),
+    gameoverThirdLabel: document.getElementById('gameover-third-label'),
     gameoverWave: document.getElementById('gameover-wave'),
+    gameoverDurationBox: document.getElementById('gameover-duration-box'),
+    gameoverDuration: document.getElementById('gameover-duration'),
     retryBtn: document.getElementById('retry-btn'),
     gameoverMenuBtn: document.getElementById('gameover-menu-btn'),
   };
@@ -89,6 +95,13 @@ export function createUI({
     return Number(n || 0).toLocaleString('it-IT');
   }
 
+  function formatDuration(ms) {
+    const totalSec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  }
+
   function renderModeSelection() {
     for (const btn of el.modeButtons) {
       const isSelected = btn.dataset.mode === selectedMode;
@@ -103,6 +116,15 @@ export function createUI({
         el.modeMetaArcade.hidden = false;
       } else {
         el.modeMetaArcade.hidden = true;
+      }
+    }
+
+    if (el.modeMetaHardcore) {
+      if (stats.hardcoreBestScore > 0) {
+        el.modeMetaHardcore.textContent = `Best: ${formatNumber(stats.hardcoreBestScore)}`;
+        el.modeMetaHardcore.hidden = false;
+      } else {
+        el.modeMetaHardcore.hidden = true;
       }
     }
 
@@ -181,6 +203,7 @@ export function createUI({
       if (el.pauseModePill) {
         const mode = MODES[modeId];
         el.pauseModePill.textContent = mode ? mode.label : modeId;
+        el.pauseModePill.dataset.mode = modeId;
         el.pauseModePill.hidden = fromMenu;
       }
       if (el.pauseActions) {
@@ -309,11 +332,42 @@ export function createUI({
       renderSettingsControls();
     },
 
-    showGameOver({ score, maxCombo, wave, bestScore, isNewBest }) {
+    showGameOver({
+      modeId = 'arcade',
+      score,
+      maxCombo,
+      wave,
+      rampProgress = 0,
+      isAtCap = false,
+      elapsedMs = 0,
+      bestScore,
+      isNewBest,
+    }) {
+      const mode = MODES[modeId];
+      const isHardcore = modeId === 'hardcore';
+
+      if (el.gameoverModePill) {
+        el.gameoverModePill.textContent = mode ? mode.label : modeId;
+        el.gameoverModePill.dataset.mode = modeId;
+      }
       if (el.gameoverScore) el.gameoverScore.textContent = formatNumber(score);
       if (el.gameoverBest) el.gameoverBest.textContent = formatNumber(bestScore);
       if (el.gameoverCombo) el.gameoverCombo.textContent = `${maxCombo}x`;
-      if (el.gameoverWave) el.gameoverWave.textContent = String(wave);
+
+      if (isHardcore) {
+        const pct = Math.min(99, Math.round(Math.max(0, Math.min(1, rampProgress)) * 100));
+        if (el.gameoverThirdLabel) el.gameoverThirdLabel.textContent = 'Intensità';
+        if (el.gameoverWave) el.gameoverWave.textContent = isAtCap ? 'MAX' : `${pct}%`;
+        if (el.gameoverDuration) el.gameoverDuration.textContent = formatDuration(elapsedMs);
+        if (el.gameoverDurationBox) el.gameoverDurationBox.hidden = false;
+        el.gameoverStatsGrid?.classList.add('stats-grid-four');
+      } else {
+        if (el.gameoverThirdLabel) el.gameoverThirdLabel.textContent = 'Onda';
+        if (el.gameoverWave) el.gameoverWave.textContent = String(wave);
+        if (el.gameoverDurationBox) el.gameoverDurationBox.hidden = true;
+        el.gameoverStatsGrid?.classList.remove('stats-grid-four');
+      }
+
       if (el.gameoverNewBest) el.gameoverNewBest.hidden = !isNewBest;
     },
 

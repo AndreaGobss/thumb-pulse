@@ -16,72 +16,96 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
 }
 
 /**
- * HUD su Canvas 2D: Score, Combo (con bump sulle milestone), barra energia Arcade e badge Wave.
+ * HUD su Canvas 2D: Score, Combo (con bump sulle milestone), barra energia (Arcade / Hardcore)
+ * e badge discreto della modalità attiva (Wave in Arcade, % / MAX in Hardcore, Zen).
  * Vive sempre sopra la comfort zone rispettando safe-area-inset-top e senza subire screen shake.
  */
 export function createHud() {
-  let displayedHealth = null; // interpolazione fluida della barra energia Arcade
+  let displayedHealth = null; // interpolazione fluida della barra energia
 
   function resetVisuals() {
     displayedHealth = null;
   }
 
-  function drawArcadeMeter(ctx, width, state, now, dtSeconds, topY) {
-    if (state.maxHealth === null || state.health === null) {
-      return;
-    }
+  function drawModeAndHealthMeter(ctx, width, state, now, dtSeconds, topY) {
+    const mode = MODES[state.modeId] || MODES.zen;
+    const modeLabel = (mode.label || state.modeId || '').toUpperCase();
+    const hasHealth = state.maxHealth !== null && state.health !== null;
 
-    if (displayedHealth === null) {
-      displayedHealth = state.health;
-    } else if (dtSeconds > 0) {
-      displayedHealth +=
-        (state.health - displayedHealth) * clamp(CONFIG.render.healthEasePerSecond * dtSeconds, 0, 1);
-    }
-
-    const ratio = clamp(displayedHealth / state.maxHealth, 0, 1);
     const barW = Math.min(CONFIG.render.healthBarMaxWidthPx, width * CONFIG.render.healthBarWidthRatio);
     const barH = CONFIG.render.healthBarHeightPx;
     const barX = (width - barW) / 2;
     const barY = topY + CONFIG.render.healthBarOffsetY;
 
-    const arcadeHealthCfg = MODES.arcade.health;
-    const lowRatio = arcadeHealthCfg ? arcadeHealthCfg.lowThreshold / arcadeHealthCfg.max : 0.3;
-
-    let fillColor = CONFIG.colors.healthHigh;
-    if (ratio <= lowRatio) {
-      fillColor = CONFIG.colors.healthLow;
-    } else if (ratio <= 0.55) {
-      fillColor = CONFIG.colors.healthMid;
-    }
-
     ctx.save();
 
-    // Sfondo barra energia
-    drawRoundedRect(ctx, barX, barY, barW, barH, barH / 2);
-    ctx.fillStyle = CONFIG.colors.healthTrack;
-    ctx.fill();
+    if (hasHealth) {
+      if (displayedHealth === null) {
+        displayedHealth = state.health;
+      } else if (dtSeconds > 0) {
+        displayedHealth +=
+          (state.health - displayedHealth) * clamp(CONFIG.render.healthEasePerSecond * dtSeconds, 0, 1);
+      }
 
-    // Riempimento energia con lieve pulsazione quando critica
-    if (ratio > 0.005) {
-      const fillW = Math.max(barH, barW * ratio);
-      const lowPulse =
-        ratio <= lowRatio ? 0.72 + 0.28 * Math.sin((now / 1000) * Math.PI * 5) : 1;
+      const ratio = clamp(displayedHealth / state.maxHealth, 0, 1);
+      const healthCfg = mode.health;
+      const lowRatio = healthCfg ? healthCfg.lowThreshold / healthCfg.max : 0.3;
 
-      drawRoundedRect(ctx, barX, barY, fillW, barH, barH / 2);
-      ctx.globalAlpha = lowPulse;
-      ctx.fillStyle = fillColor;
+      let fillColor = CONFIG.colors.healthHigh;
+      if (ratio <= lowRatio) {
+        fillColor = CONFIG.colors.healthLow;
+      } else if (ratio <= 0.55) {
+        fillColor = CONFIG.colors.healthMid;
+      }
+
+      // Sfondo barra energia
+      drawRoundedRect(ctx, barX, barY, barW, barH, barH / 2);
+      ctx.fillStyle = CONFIG.colors.healthTrack;
       ctx.fill();
+
+      // Riempimento energia con lieve pulsazione quando critica
+      if (ratio > 0.005) {
+        const fillW = Math.max(barH, barW * ratio);
+        const lowPulse =
+          ratio <= lowRatio ? 0.72 + 0.28 * Math.sin((now / 1000) * Math.PI * 5) : 1;
+
+        drawRoundedRect(ctx, barX, barY, fillW, barH, barH / 2);
+        ctx.globalAlpha = lowPulse;
+        ctx.fillStyle = fillColor;
+        ctx.fill();
+      }
     }
 
-    // Indicatore onda discreto appena sotto la barra energia
+    // Badge modalità discreto sopra la comfort zone (Wave in Arcade, %/MAX in Hardcore, Zen)
     ctx.globalAlpha = 1;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    const isBreather = state.wavePhase === 'breather';
-    ctx.fillStyle = isBreather ? CONFIG.colors.breatherAccent : CONFIG.colors.waveAccent;
-    const waveText = isBreather ? `WAVE ${state.wave} · RESPIRO` : `WAVE ${state.wave}`;
-    ctx.fillText(waveText, width / 2, barY + barH + 7);
+
+    const badgeY = hasHealth ? barY + barH + 7 : barY + 2;
+
+    if (mode.waves?.enabled) {
+      const isBreather = state.wavePhase === 'breather';
+      ctx.fillStyle = isBreather ? CONFIG.colors.breatherAccent : CONFIG.colors.waveAccent;
+      const text = isBreather
+        ? `${modeLabel} · WAVE ${state.wave} · RESPIRO`
+        : `${modeLabel} · WAVE ${state.wave}`;
+      ctx.fillText(text, width / 2, badgeY);
+    } else if (mode.scaling?.enabled) {
+      const isAtCap = Boolean(state.isAtCap || state.wavePhase === 'max');
+      const pct = Math.min(99, Math.round(clamp(state.rampProgress || 0, 0, 1) * 100));
+      ctx.fillStyle = isAtCap
+        ? CONFIG.colors.hardcoreMaxAccent || CONFIG.colors.hudComboAccent
+        : CONFIG.colors.hardcoreAccent || CONFIG.colors.healthLow;
+      if (isAtCap) {
+        ctx.globalAlpha = 0.8 + 0.2 * Math.sin((now / 1000) * Math.PI * 3);
+      }
+      const text = isAtCap ? `${modeLabel} · MAX` : `${modeLabel} · ${pct}%`;
+      ctx.fillText(text, width / 2, badgeY);
+    } else {
+      ctx.fillStyle = CONFIG.colors.waveAccent;
+      ctx.fillText(modeLabel, width / 2, badgeY);
+    }
 
     ctx.restore();
   }
@@ -142,7 +166,7 @@ export function createHud() {
 
     ctx.restore();
 
-    drawArcadeMeter(ctx, width, state, now, dtSeconds, topY);
+    drawModeAndHealthMeter(ctx, width, state, now, dtSeconds, topY);
   }
 
   return {
