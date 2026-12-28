@@ -120,6 +120,11 @@ export const MODES = {
     waves: {
       enabled: true,
       buildUpDurationMs: 18000,
+      // Allungamento progressivo del build-up onda dopo onda (step fisso, moltiplicatore o entrambi):
+      // durata(k) = min(maxBuildUpDurationMs, buildUpDurationMs * waveBuildUpMultiplier^k + k * waveBuildUpStepMs)
+      waveBuildUpStepMs: 2500, // incremento fisso per onda in ms (0 per usare solo il moltiplicatore)
+      waveBuildUpMultiplier: 1, // moltiplicatore per onda (1 = crescita lineare pura, es. 1.08 per curva crescente)
+      maxBuildUpDurationMs: 36000, // tetto massimo del build-up per evitare onde infinite
       breatherDurationMs: 3500,
       // Accelerazione progressiva dentro il build-up della singola onda
       intraWaveIntervalDeltaMs: -90,

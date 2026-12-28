@@ -57,8 +57,25 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
   }
 
   /**
-   * Calcola in forma chiusa lo stato dell'onda corrente a partire dal tempo di gioco
-   * (gameTimeMs). Essendo funzione pura di gameTimeMs, resta immune alle pause.
+   * Durata della fase build-up per l'onda `waveIndex` (0-based).
+   * Supporta incremento fisso (`waveBuildUpStepMs`), moltiplicatore (`waveBuildUpMultiplier`) o entrambi,
+   * con limite superiore `maxBuildUpDurationMs`.
+   */
+  function getWaveBuildUpDurationMs(w, waveIndex) {
+    const base = Math.max(1000, w.buildUpDurationMs);
+    const mult = Math.max(0.1, w.waveBuildUpMultiplier ?? 1);
+    const step = w.waveBuildUpStepMs ?? 0;
+    const raw = base * mult ** waveIndex + waveIndex * step;
+    const maxDur =
+      typeof w.maxBuildUpDurationMs === 'number' && w.maxBuildUpDurationMs > 0
+        ? Math.max(base, w.maxBuildUpDurationMs)
+        : Infinity;
+    return clamp(raw, 1000, maxDur);
+  }
+
+  /**
+   * Calcola in forma pura lo stato dell'onda corrente a partire dal tempo di gioco
+   * (gameTimeMs). Non mantiene stato interno, quindi resta immune alle pause.
    */
   function getWaveSnapshot(gameTimeMs) {
     const mode = getMode();
@@ -82,11 +99,41 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
       };
     }
 
-    const cycleMs = w.buildUpDurationMs + w.breatherDurationMs;
+    const breatherMs = Math.max(0, w.breatherDurationMs);
     const safeTime = Math.max(0, gameTimeMs);
-    const waveIndex = Math.floor(safeTime / cycleMs);
-    const inCycleMs = safeTime % cycleMs;
-    const isBreather = inCycleMs >= w.buildUpDurationMs;
+    const hasGrowth = (w.waveBuildUpStepMs ?? 0) !== 0 || (w.waveBuildUpMultiplier ?? 1) !== 1;
+
+    let waveIndex = 0;
+    let inCycleMs = safeTime;
+    let buildUpMs = getWaveBuildUpDurationMs(w, 0);
+
+    if (!hasGrowth) {
+      const cycleMs = Math.max(1000, buildUpMs + breatherMs);
+      waveIndex = Math.floor(safeTime / cycleMs);
+      inCycleMs = safeTime % cycleMs;
+    } else {
+      const maxDur =
+        typeof w.maxBuildUpDurationMs === 'number' && w.maxBuildUpDurationMs > 0
+          ? Math.max(buildUpMs, w.maxBuildUpDurationMs)
+          : Infinity;
+
+      while (inCycleMs >= buildUpMs + breatherMs) {
+        inCycleMs -= buildUpMs + breatherMs;
+        waveIndex += 1;
+        buildUpMs = getWaveBuildUpDurationMs(w, waveIndex);
+
+        // Una volta raggiunto il tetto massimo, salta le onde rimanenti in O(1)
+        if (buildUpMs >= maxDur) {
+          const cappedCycleMs = Math.max(1000, buildUpMs + breatherMs);
+          const extraWaves = Math.floor(inCycleMs / cappedCycleMs);
+          waveIndex += extraWaves;
+          inCycleMs -= extraWaves * cappedCycleMs;
+          break;
+        }
+      }
+    }
+
+    const isBreather = inCycleMs >= buildUpMs;
 
     const baseInterval = t.spawnIntervalMs + waveIndex * w.waveIntervalStepMs;
     const baseApproach = t.approachTimeMs + waveIndex * w.waveApproachStepMs;
@@ -112,6 +159,7 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
       return {
         wave: waveIndex + 1,
         wavePhase: 'breather',
+        buildUpDurationMs: buildUpMs,
         spawnIntervalMs: Math.min(
           t.spawnIntervalMs * 1.15,
           Math.max(w.minSpawnIntervalMs, baseInterval) * w.breatherIntervalMultiplier
@@ -126,10 +174,11 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
       };
     }
 
-    const buildProgress = clamp(inCycleMs / w.buildUpDurationMs, 0, 1);
+    const buildProgress = clamp(inCycleMs / buildUpMs, 0, 1);
     return {
       wave: waveIndex + 1,
       wavePhase: 'buildup',
+      buildUpDurationMs: buildUpMs,
       spawnIntervalMs: Math.max(
         w.minSpawnIntervalMs,
         baseInterval + buildProgress * w.intraWaveIntervalDeltaMs
