@@ -5,7 +5,7 @@
 - Architettura a due livelli con factory DI (`create*`) e stato incapsulato nelle closure (niente globali mutabili):
   - `src/main.js`: composition root che inizializza i servizi condivisi, registra i game engine e collega UI, input e sessione.
   - `src/core/`: servizi condivisi tra tutti i giochi (`session.js`, `stage.js`, `input.js`, `audio.js`, `effects.js`, `hud.js`, `storage.js`, `ui.js`). `input.js` non importa nulla; gli altri moduli core importano solo `src/config.js`.
-  - `src/games/<gioco>/`: ogni famiglia di gioco è isolata (`classic/` e `link-clear/`) e può importare i propri moduli interni (`engine.js`, `renderer.js`, `patterns.js` / `board.js`, `config.js`) oltre a `src/config.js`. Ogni engine espone un contratto uniforme verso `core/session.js` e `core/stage.js`.
+  - `src/games/<gioco>/`: ogni famiglia di gioco è isolata (`classic/` e `link-clear/`) e può importare i propri moduli interni (`engine.js`, `renderer.js`, `patterns.js` / `board.js`, `chain-rules.js`, `cards.js`, `modes.js`, `config.js`) oltre a `src/config.js`. Ogni engine espone un contratto uniforme verso `core/session.js` e `core/stage.js`.
 - `sound-lab.html` e `target-lab.html` restano sandbox autonome; `link-lab.html` monta direttamente i moduli reali di `src/games/link-clear/` e `src/core/` per tuning 1:1 senza duplicare logica.
 
 ## Configurazione e persistenza
