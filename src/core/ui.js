@@ -14,6 +14,7 @@ export function createUI({
   onResume,
   onRestart,
   onMenu,
+  onChooseCard,
   onSettingsChange,
   onVolumePreview,
 }) {
@@ -52,6 +53,8 @@ export function createUI({
     settingsCloseBtn: document.getElementById('settings-close-btn'),
 
     gameoverOverlay: document.getElementById('gameover-overlay'),
+    cardChoiceOverlay: document.getElementById('card-choice-overlay'),
+    cardChoiceList: document.getElementById('card-choice-list'),
     gameoverModePill: document.getElementById('gameover-mode-pill'),
     gameoverNewBest: document.getElementById('gameover-new-best'),
     gameoverScore: document.getElementById('gameover-score'),
@@ -74,6 +77,7 @@ export function createUI({
   // All'avvio entrambe le famiglie partono chiuse e pulite (nessun ripristino da storage)
   let expandedFamily = null;
   let menuSettingsOpen = false;
+  let pendingCards = null;
   let lastSnapshot = { phase: 'menu', modeId: selectedMode, resuming: false, resumeStep: 0 };
   let lastCountdownStep = 0;
 
@@ -245,15 +249,74 @@ export function createUI({
     }
   }
 
+  function getCardIconSvg(card) {
+    if (card.special === 'nova') {
+      return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2"/></svg>';
+    }
+    if (card.special === 'prism') {
+      return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><polygon points="12 7 16 12 12 17 8 12" fill="currentColor" fill-opacity="0.35"/></svg>';
+    }
+    if (card.special === 'beam') {
+      return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><polyline points="16 7 21 12 16 17"/><polyline points="8 7 3 12 8 17"/></svg>';
+    }
+    if (card.perk === 'overclock') {
+      return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+    }
+    if (card.perk === 'resonance') {
+      return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="10" stroke-opacity="0.5"/></svg>';
+    }
+    // Riserva (+4 Mosse)
+    return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>';
+  }
+
+  function renderCardChoices() {
+    if (!el.cardChoiceList) return;
+    el.cardChoiceList.innerHTML = '';
+    if (!Array.isArray(pendingCards) || pendingCards.length === 0) {
+      return;
+    }
+
+    for (const card of pendingCards) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tactical-card';
+      if (card.accent) {
+        btn.style.setProperty('--card-accent', card.accent);
+      }
+      btn.innerHTML = `
+        <span class="tactical-card-icon" aria-hidden="true">${getCardIconSvg(card)}</span>
+        <span class="tactical-card-copy">
+          <span class="tactical-card-top">
+            <span class="tactical-card-title"></span>
+            <span class="tactical-card-badge"></span>
+          </span>
+          <span class="tactical-card-desc"></span>
+        </span>
+      `;
+      btn.querySelector('.tactical-card-title').textContent = card.title;
+      btn.querySelector('.tactical-card-badge').textContent = card.badge || `+${card.moves} Mosse`;
+      btn.querySelector('.tactical-card-desc').textContent = card.desc;
+      btn.addEventListener('click', () => {
+        onChooseCard?.(card.id);
+      });
+      el.cardChoiceList.appendChild(btn);
+    }
+  }
+
   function renderOverlays() {
     const { phase, modeId, resuming, resumeStep } = lastSnapshot;
     const isMenu = phase === 'menu';
     const isPlaying = phase === 'playing';
     const isPaused = phase === 'paused';
     const isGameOver = phase === 'gameover';
+    const showCards = isPlaying && Array.isArray(pendingCards) && pendingCards.length > 0;
 
     if (el.pauseBtn) {
-      el.pauseBtn.hidden = !isPlaying;
+      el.pauseBtn.hidden = !isPlaying || showCards;
+    }
+
+    if (el.cardChoiceOverlay) {
+      el.cardChoiceOverlay.hidden = !showCards;
     }
 
     if (el.countdownOverlay) {
@@ -507,6 +570,12 @@ export function createUI({
 
     isMenuSettingsOpen() {
       return menuSettingsOpen;
+    },
+
+    showCardChoices(cards) {
+      pendingCards = Array.isArray(cards) && cards.length > 0 ? cards : null;
+      renderCardChoices();
+      renderOverlays();
     },
 
     closeMenuSettings() {

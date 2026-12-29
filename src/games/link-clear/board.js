@@ -2,8 +2,8 @@
  * Modello puro e fisica della griglia LinkClear.
  *
  * Separa coordinate logiche (col, row) da stato visivo (visualX, visualY, vy, squashAt),
- * supportando sia la modalità Flow (gravità + refill dall'alto) sia la modalità Clear
- * (gravità + compattazione orizzontale delle colonne senza refill), tutto sul `dt` virtuale.
+ * supportando nodi normali e speciali (`nova`, `prism`, `beam`), caduta gravitazionale
+ * con refill (Flow) e compattazione orizzontale colonne senza refill (Clear).
  */
 export function createLinkBoard(initialConfig) {
   let cfg = initialConfig;
@@ -20,10 +20,11 @@ export function createLinkBoard(initialConfig) {
     return Math.floor(Math.random() * clampTypeCount(typeCount));
   }
 
-  function createNode(col, row, type, visualY = row, vy = 0, visualX = col) {
+  function createNode(col, row, type, visualY = row, vy = 0, visualX = col, special = null) {
     return {
       id: nextNodeId++,
-      type,
+      type, // 0..colorCount-1 per nodi normali, -1 per nodi speciali neutri
+      special, // null | 'nova' | 'prism' | 'beam'
       col,
       row,
       visualX,
@@ -34,6 +35,7 @@ export function createLinkBoard(initialConfig) {
       squashAt: null,
       selectedAt: null,
       shuffleAt: null,
+      specialSpawnAt: null,
       popped: false,
     };
   }
@@ -74,7 +76,6 @@ export function createLinkBoard(initialConfig) {
       for (let c = 0; c < cols; c += 1) {
         const node = grid[r][c];
         if (!node || node.popped) continue;
-        // Controlla destra e giù (+ diagonali inferiori se attive)
         const neighbors = [
           [c + 1, r],
           [c, r + 1],
@@ -84,7 +85,9 @@ export function createLinkBoard(initialConfig) {
         }
         for (const [nc, nr] of neighbors) {
           const other = getNode(nc, nr);
-          if (other && !other.popped && other.type === node.type) {
+          if (!other || other.popped) continue;
+          // Un nodo speciale si collega a qualunque vicino attivo
+          if (node.special || other.special || other.type === node.type) {
             return true;
           }
         }
@@ -106,6 +109,126 @@ export function createLinkBoard(initialConfig) {
     return count;
   }
 
+  function countSpecial(kind = null) {
+    let count = 0;
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const node = grid[r][c];
+        if (!node || node.popped || !node.special) continue;
+        if (kind === null || node.special === kind) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Trasforma un nodo normale della griglia (preferendo la fascia centrale così ha 8 vicini)
+   * in un nodo speciale (`nova`, `prism`, `beam`) ottenuto tramite carta.
+   */
+  function spawnSpecialNode(kind, now) {
+    const inner = [];
+    const outer = [];
+
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const node = grid[r][c];
+        if (!node || node.popped || node.special) continue;
+        const isInner = c >= 1 && c <= cols - 2 && r >= 1 && r <= rows - 2;
+        if (isInner) inner.push(node);
+        else outer.push(node);
+      }
+    }
+
+    const pool = inner.length > 0 ? inner : outer;
+    if (pool.length === 0) return null;
+
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    chosen.special = kind;
+    chosen.type = -1; // neutro: agganciabile a qualsiasi colore
+    chosen.specialSpawnAt = now;
+    chosen.selectedAt = now;
+    return chosen;
+  }
+
+  /** Restituisce tutti i nodi attivi nel quadrato 3×3 centrato su `centerNode`, ordinati per distanza. */
+  function getNovaBlastNodes(centerNode) {
+    const out = [];
+    for (let dr = -1; dr <= 1; dr += 1) {
+      for (let dc = -1; dc <= 1; dc += 1) {
+        const node = getNode(centerNode.col + dc, centerNode.row + dr);
+        if (node && !node.popped) {
+          out.push(node);
+        }
+      }
+    }
+    out.sort((a, b) => {
+      const da = Math.hypot(a.col - centerNode.col, a.row - centerNode.row);
+      const db = Math.hypot(b.col - centerNode.col, b.row - centerNode.row);
+      return da - db;
+    });
+    return out;
+  }
+
+  /**
+   * Restituisce tutti i nodi attivi lungo la retta bidirezionale ±(dc, dr) passante per `beamNode`
+   * (riga orizzontale, colonna verticale o una delle due diagonali), ordinati dal centro verso i bordi,
+   * più gli estremi geometrici della retta per il disegno del raggio laser.
+   */
+  function getBeamLine(beamNode, rawDc, rawDr) {
+    let dc = Math.sign(rawDc || 0);
+    let dr = Math.sign(rawDr || 0);
+    if (dc === 0 && dr === 0) {
+      dc = 1;
+      dr = 0;
+    }
+
+    const nodes = [];
+    let minCol = beamNode.col;
+    let minRow = beamNode.row;
+    let maxCol = beamNode.col;
+    let maxRow = beamNode.row;
+
+    // Estende in direzione negativa fino al bordo della griglia
+    let c = beamNode.col;
+    let r = beamNode.row;
+    while (inBounds(c - dc, r - dr)) {
+      c -= dc;
+      r -= dr;
+    }
+    minCol = c;
+    minRow = r;
+
+    // Percorre l'intera linea da un bordo all'altro
+    while (inBounds(c, r)) {
+      maxCol = c;
+      maxRow = r;
+      const node = getNode(c, r);
+      if (node && !node.popped) {
+        nodes.push(node);
+      }
+      c += dc;
+      r += dr;
+    }
+
+    nodes.sort((a, b) => {
+      const da = Math.hypot(a.col - beamNode.col, a.row - beamNode.row);
+      const db = Math.hypot(b.col - beamNode.col, b.row - beamNode.row);
+      return da - db;
+    });
+
+    return {
+      nodes,
+      dc,
+      dr,
+      startCol: minCol,
+      startRow: minRow,
+      endCol: maxCol,
+      endRow: maxRow,
+    };
+  }
+
   function guaranteeAtLeastOnePair() {
     if (hasAnyValidPair(cfg.rules.allowDiagonals)) return;
     if (cols < 2 && rows < 2) return;
@@ -115,7 +238,7 @@ export function createLinkBoard(initialConfig) {
     const neighbor =
       getNode(c + 1 < cols ? c + 1 : c - 1, r) ||
       getNode(c, r + 1 < rows ? r + 1 : r - 1);
-    if (anchor && neighbor) {
+    if (anchor && neighbor && !anchor.special && !neighbor.special) {
       neighbor.type = anchor.type;
     }
   }
@@ -134,7 +257,7 @@ export function createLinkBoard(initialConfig) {
       const colDropOffset = 0.9 + c * colStagger * 0.45;
       for (let r = 0; r < rows; r += 1) {
         const startY = r - colDropOffset;
-        grid[r][c] = createNode(c, r, randomType(typeCount), startY, 0, c);
+        grid[r][c] = createNode(c, r, randomType(typeCount), startY, 0, c, null);
       }
     }
 
@@ -142,11 +265,12 @@ export function createLinkBoard(initialConfig) {
   }
 
   function findAllOfType(type) {
+    if (type < 0) return [];
     const out = [];
     for (let r = 0; r < rows; r += 1) {
       for (let c = 0; c < cols; c += 1) {
         const node = grid[r][c];
-        if (node && !node.popped && node.type === type) {
+        if (node && !node.popped && !node.special && node.type === type) {
           out.push(node);
         }
       }
@@ -156,7 +280,7 @@ export function createLinkBoard(initialConfig) {
 
   /**
    * Modalità Flow: rimuove i nodi, fa collassare ogni colonna verso il basso
-   * e genera nuovi nodi sopra il bordo superiore con leggero sfalsamento per colonna.
+   * e genera nuovi nodi normali sopra il bordo superiore (i nodi speciali arrivano solo dalle carte).
    */
   function removeAndRefill(removedIds, activeTypeCount) {
     const idSet = removedIds instanceof Set ? removedIds : new Set(removedIds);
@@ -197,7 +321,7 @@ export function createLinkBoard(initialConfig) {
       for (let k = 0; k < missing; k += 1) {
         const targetRow = writeRow;
         const startVisualY = -(startOffset + k + colJitter);
-        grid[targetRow][c] = createNode(c, targetRow, randomType(typeCount), startVisualY, 0, c);
+        grid[targetRow][c] = createNode(c, targetRow, randomType(typeCount), startVisualY, 0, c, null);
         writeRow -= 1;
         spawnedCount += 1;
       }
@@ -253,16 +377,16 @@ export function createLinkBoard(initialConfig) {
   }
 
   /**
-   * Mescola i tipi presenti sulla griglia in caso di deadlock (usato solo in Flow).
+   * Mescola i tipi dei nodi normali preservando intatti i nodi speciali ottenuti dalle carte.
    */
   function shufflePreservingCounts(now) {
-    const nodes = [];
+    const normalNodes = [];
     const types = [];
     for (let r = 0; r < rows; r += 1) {
       for (let c = 0; c < cols; c += 1) {
         const node = grid[r][c];
-        if (node && !node.popped) {
-          nodes.push(node);
+        if (node && !node.popped && !node.special) {
+          normalNodes.push(node);
           types.push(node.type);
         }
       }
@@ -275,9 +399,9 @@ export function createLinkBoard(initialConfig) {
         types[i] = types[j];
         types[j] = tmp;
       }
-      for (let i = 0; i < nodes.length; i += 1) {
-        nodes[i].type = types[i];
-        nodes[i].shuffleAt = now;
+      for (let i = 0; i < normalNodes.length; i += 1) {
+        normalNodes[i].type = types[i];
+        normalNodes[i].shuffleAt = now;
       }
       if (hasAnyValidPair(cfg.rules.allowDiagonals)) {
         return;
@@ -287,10 +411,6 @@ export function createLinkBoard(initialConfig) {
     guaranteeAtLeastOnePair();
   }
 
-  /**
-   * Integra la caduta gravitazionale verticale e lo scorrimento orizzontale di compattazione.
-   * Restituisce `{ anyFalling, anyMoving, landedCount }`.
-   */
   function updatePhysics(dtSeconds, now) {
     const gravity = Math.max(4, cfg.animation.gravityCellsPerSec2 ?? 48);
     const maxVy = Math.max(4, cfg.animation.maxFallSpeedCellsPerSec ?? 23);
@@ -305,7 +425,6 @@ export function createLinkBoard(initialConfig) {
         const node = grid[r][c];
         if (!node) continue;
 
-        // 1. Caduta verticale con accelerazione gravitazionale
         if (node.visualY < node.row - 1e-4) {
           node.falling = true;
           node.vy = Math.min(maxVy, node.vy + gravity * dtSeconds);
@@ -326,7 +445,6 @@ export function createLinkBoard(initialConfig) {
           node.falling = false;
         }
 
-        // 2. Scorrimento orizzontale morbido (compattazione colonne in modalità Clear)
         const dx = node.col - node.visualX;
         if (Math.abs(dx) > 1e-3) {
           node.sliding = true;
@@ -370,6 +488,10 @@ export function createLinkBoard(initialConfig) {
     areAdjacent,
     hasAnyValidPair,
     countRemaining,
+    countSpecial,
+    spawnSpecialNode,
+    getNovaBlastNodes,
+    getBeamLine,
     findAllOfType,
     removeAndRefill,
     removeAndCompact,

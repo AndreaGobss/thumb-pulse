@@ -103,11 +103,72 @@
       font-size: 0.9rem;
     }
 
+    .card-offer-banner {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 18px;
+      background: rgba(8, 11, 19, 0.82);
+      backdrop-filter: blur(8px);
+    }
+
+    .card-offer-banner[hidden] {
+      display: none;
+    }
+
+    .card-offer-banner h3 {
+      font-size: 1.15rem;
+      font-weight: 800;
+    }
+
+    .lab-card-list {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .lab-card-btn {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1.5px solid rgba(255, 255, 255, 0.16);
+      background: rgba(15, 20, 34, 0.94);
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .lab-card-btn strong {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.95rem;
+    }
+
+    .lab-card-btn span {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
     .stage-actions {
       width: min(100%, 390px);
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 10px;
+      gap: 8px;
+    }
+
+    .stage-special-actions {
+      width: min(100%, 390px);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
     }
 
     .controls-column {
@@ -323,6 +384,10 @@
   <section class="stage-column">
     <div class="phone-frame">
       <canvas id="lab-canvas"></canvas>
+      <div id="lab-cards" class="card-offer-banner" hidden>
+        <h3>Ricarica Flow · Scegli una carta</h3>
+        <div id="lab-card-list" class="lab-card-list"></div>
+      </div>
       <div id="lab-gameover" class="gameover-banner" hidden>
         <h2>Mosse Esaurite</h2>
         <p id="lab-gameover-summary">Score: 0</p>
@@ -333,6 +398,13 @@
     <div class="stage-actions">
       <button id="btn-restart" class="btn btn-primary" type="button">Ricomincia</button>
       <button id="btn-shuffle" class="btn" type="button">Forza Shuffle</button>
+    </div>
+
+    <div class="stage-special-actions">
+      <button id="btn-spawn-nova" class="btn btn-chip" type="button">+ Nova</button>
+      <button id="btn-spawn-prism" class="btn btn-chip" type="button">+ Prism</button>
+      <button id="btn-spawn-beam" class="btn btn-chip" type="button">+ Beam</button>
+      <button id="btn-test-cards" class="btn btn-chip" type="button">Carte</button>
     </div>
   </section>
 
@@ -486,28 +558,43 @@
         </label>
 
         <label class="field">
-          <span class="field-top"><span>Soglia ricarica base</span><span id="val-rechargeBase" class="field-val">20</span></span>
-          <input id="ctrl-rechargeBase" type="range" min="8" max="36" step="1" value="20" />
+          <span class="field-top"><span>Soglia ricarica base</span><span id="val-rechargeBase" class="field-val">18</span></span>
+          <input id="ctrl-rechargeBase" type="range" min="8" max="36" step="1" value="18" />
         </label>
 
         <label class="field">
-          <span class="field-top"><span>Incremento soglia (+/tier)</span><span id="val-rechargeStep" class="field-val">4</span></span>
-          <input id="ctrl-rechargeStep" type="range" min="0" max="10" step="1" value="4" />
+          <span class="field-top"><span>Incremento soglia (+/tier)</span><span id="val-rechargeStep" class="field-val">3</span></span>
+          <input id="ctrl-rechargeStep" type="range" min="0" max="8" step="0.5" value="3" />
         </label>
 
         <label class="field">
-          <span class="field-top"><span>Mosse premio (+N)</span><span id="val-rechargeReward" class="field-val">3</span></span>
-          <input id="ctrl-rechargeReward" type="range" min="1" max="6" step="1" value="3" />
+          <span class="field-top"><span>Tetto soglia ricarica (soft cap)</span><span id="val-rechargeCap" class="field-val">34</span></span>
+          <input id="ctrl-rechargeCap" type="range" min="20" max="64" step="2" value="34" />
         </label>
 
         <label class="field">
-          <span class="field-top"><span>Carica coppia (2 nodi)</span><span id="val-pairCharge" class="field-val">0.5</span></span>
+          <span class="field-top"><span>Carica coppia (2 nodi)</span><span id="val-pairCharge" class="field-val">0.50</span></span>
           <input id="ctrl-pairCharge" type="range" min="0" max="2" step="0.25" value="0.5" />
         </label>
 
         <label class="field">
           <span class="field-top"><span>Cap carica Loop</span><span id="val-loopCap" class="field-val">8</span></span>
           <input id="ctrl-loopCap" type="range" min="2" max="16" step="1" value="8" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Fattore carica blast speciali</span><span id="val-blastFactor" class="field-val">0.45</span></span>
+          <input id="ctrl-blastFactor" type="range" min="0" max="1" step="0.05" value="0.45" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Bonus +1 mossa da N nodi</span><span id="val-monsterAt" class="field-val">10</span></span>
+          <input id="ctrl-monsterAt" type="range" min="7" max="16" step="1" value="10" />
+        </label>
+
+        <label class="toggle-row">
+          <span>Carte tattiche su ricarica</span>
+          <input id="ctrl-cardsEnabled" type="checkbox" checked />
         </label>
       </div>
     </div>
@@ -536,6 +623,8 @@
     const canvas = document.getElementById('lab-canvas');
     const gameoverBanner = document.getElementById('lab-gameover');
     const gameoverSummary = document.getElementById('lab-gameover-summary');
+    const cardsBanner = document.getElementById('lab-cards');
+    const cardListEl = document.getElementById('lab-card-list');
 
     const effects = createEffects();
     const hud = createHud();
@@ -546,6 +635,26 @@
       audio,
       effects,
       initialModeId: 'linkFlow',
+      onCardOffer(cards) {
+        cardListEl.innerHTML = '';
+        if (!cards || cards.length === 0) {
+          cardsBanner.hidden = true;
+          return;
+        }
+        for (const card of cards) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'lab-card-btn';
+          btn.style.borderColor = card.accent || '#38bdf8';
+          btn.innerHTML = `<strong><span>${card.title}</span><span style="color:${card.accent}">${card.badge}</span></strong><span>${card.desc}</span>`;
+          btn.addEventListener('click', () => {
+            audio.unlock();
+            linkEngine.chooseCard(card.id);
+          });
+          cardListEl.appendChild(btn);
+        }
+        cardsBanner.hidden = false;
+      },
     });
 
     const session = createSession({
@@ -604,9 +713,12 @@
       initialMoves: document.getElementById('ctrl-initialMoves'),
       rechargeBase: document.getElementById('ctrl-rechargeBase'),
       rechargeStep: document.getElementById('ctrl-rechargeStep'),
-      rechargeReward: document.getElementById('ctrl-rechargeReward'),
+      rechargeCap: document.getElementById('ctrl-rechargeCap'),
       pairCharge: document.getElementById('ctrl-pairCharge'),
       loopCap: document.getElementById('ctrl-loopCap'),
+      blastFactor: document.getElementById('ctrl-blastFactor'),
+      monsterAt: document.getElementById('ctrl-monsterAt'),
+      cardsEnabled: document.getElementById('ctrl-cardsEnabled'),
     };
 
     const exportPreview = document.getElementById('export-preview');
@@ -633,9 +745,14 @@
           initialMoves: Number(controls.initialMoves.value),
           rechargeBase: Number(controls.rechargeBase.value),
           rechargeStep: Number(controls.rechargeStep.value),
-          rechargeReward: Number(controls.rechargeReward.value),
+          rechargeMaxThreshold: Number(controls.rechargeCap.value),
           pairCharge: Number(controls.pairCharge.value),
           loopChargeCap: Number(controls.loopCap.value),
+          blastChargeFactor: Number(controls.blastFactor.value),
+          monsterChainBonusMovesAt: Number(controls.monsterAt.value),
+        },
+        cards: {
+          enabled: controls.mode.value === 'linkFlow' && Boolean(controls.cardsEnabled.checked),
         },
         animation: {
           gravityCellsPerSec2: Number(controls.gravity.value),
@@ -664,9 +781,11 @@
       document.getElementById('val-initialMoves').textContent = controls.initialMoves.value;
       document.getElementById('val-rechargeBase').textContent = controls.rechargeBase.value;
       document.getElementById('val-rechargeStep').textContent = controls.rechargeStep.value;
-      document.getElementById('val-rechargeReward').textContent = controls.rechargeReward.value;
+      document.getElementById('val-rechargeCap').textContent = controls.rechargeCap.value;
       document.getElementById('val-pairCharge').textContent = Number(controls.pairCharge.value).toFixed(2);
       document.getElementById('val-loopCap').textContent = controls.loopCap.value;
+      document.getElementById('val-blastFactor').textContent = Number(controls.blastFactor.value).toFixed(2);
+      document.getElementById('val-monsterAt').textContent = controls.monsterAt.value;
     }
 
     function updateExportPreview() {
@@ -703,9 +822,12 @@
       controls.initialMoves.value = String(LINK_CONFIG.moves.initialMoves);
       controls.rechargeBase.value = String(LINK_CONFIG.moves.rechargeBase);
       controls.rechargeStep.value = String(LINK_CONFIG.moves.rechargeStep);
-      controls.rechargeReward.value = String(LINK_CONFIG.moves.rechargeReward);
+      controls.rechargeCap.value = String(LINK_CONFIG.moves.rechargeMaxThreshold);
       controls.pairCharge.value = String(LINK_CONFIG.moves.pairCharge);
       controls.loopCap.value = String(LINK_CONFIG.moves.loopChargeCap);
+      controls.blastFactor.value = String(LINK_CONFIG.moves.blastChargeFactor);
+      controls.monsterAt.value = String(LINK_CONFIG.moves.monsterChainBonusMovesAt);
+      controls.cardsEnabled.checked = Boolean(LINK_CONFIG.cards.enabled);
     }
 
     // Controlli che cambiano geometria/regole strutturali riavviano pulitamente la griglia
@@ -747,6 +869,26 @@
     document.getElementById('btn-shuffle').addEventListener('click', () => {
       audio.unlock();
       linkEngine.forceShuffle();
+    });
+
+    document.getElementById('btn-spawn-nova').addEventListener('click', () => {
+      audio.unlock();
+      linkEngine.debugSpawnSpecial('nova');
+    });
+
+    document.getElementById('btn-spawn-prism').addEventListener('click', () => {
+      audio.unlock();
+      linkEngine.debugSpawnSpecial('prism');
+    });
+
+    document.getElementById('btn-spawn-beam').addEventListener('click', () => {
+      audio.unlock();
+      linkEngine.debugSpawnSpecial('beam');
+    });
+
+    document.getElementById('btn-test-cards').addEventListener('click', () => {
+      audio.unlock();
+      linkEngine.debugTriggerCardOffer();
     });
 
     document.getElementById('btn-reset-defaults').addEventListener('click', () => {

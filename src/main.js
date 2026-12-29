@@ -43,6 +43,8 @@ function bootstrap() {
   const stage = createStage(canvas, { effects, hud });
   const audio = createAudio(initialSettings);
 
+  let ui = null;
+
   // Registro dei game engine disponibili (Classic + LinkClear)
   const games = {
     classic: createClassicEngine({
@@ -54,10 +56,11 @@ function bootstrap() {
       audio,
       effects,
       initialModeId: 'linkFlow',
+      onCardOffer(cards) {
+        ui?.showCardChoices(cards);
+      },
     }),
   };
-
-  let ui = null;
 
   const session = createSession({
     stage,
@@ -137,6 +140,10 @@ function bootstrap() {
     },
     onMenu() {
       session.returnToMenu();
+    },
+    onChooseCard(cardId) {
+      audio.unlock();
+      games['link-clear'].chooseCard(cardId);
     },
     onSettingsChange(partial) {
       audio.unlock();

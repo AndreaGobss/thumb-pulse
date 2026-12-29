@@ -1,6 +1,6 @@
 /**
  * Parametri centralizzati di LinkClear (tarati con simulazione Monte Carlo per 8 direzioni
- * su griglia 7×8 e ulteriormente tarabili dal vivo tramite link-lab.html).
+ * su griglia 7×8 con carte tattiche, nodi speciali e tetto morbido anti-muro).
  */
 export const LINK_CONFIG = {
   // Layout e geometria della griglia (100% parametrici su cols x rows)
@@ -27,39 +27,113 @@ export const LINK_CONFIG = {
     minLoopNodesDiag: 6, // ciclo minimo in 8 direzioni (evita loop accidentali su rombi da 4)
     colorCount: 5, // partenza a 5 forme/colori per bilanciare la connettività a 8 direzioni
     maxColorCount: 6, // tetto massimo forme/colori (entra il 6° tipo in progressione)
-    unlockExtraColorAtTier: 2, // dopo quante ricariche entra il colore extra nei nuovi spawn (0 = off)
+    unlockExtraColorAtTier: 2, // dopo quante ricariche entra il 6° colore nei nuovi spawn (0 = off)
     comboMinChainLength: 4, // catena minima per mantenere/incrementare la streak audio & glow
   },
 
-  // Economia mosse "Flow" (non time-based, curva non lineare + soglia crescente anti-infinito)
-  // Tarata su 7×8 a 8 direzioni: casual ~20 mosse, skilled ~33-40 mosse, mai infinito.
+  // Economia mosse "Flow" con tetto morbido (niente muro verticale a 40 mosse, ma mai infinito):
+  // simulato su 250 run: casual ~20 mosse (1-2 carte), skilled ~35-50 (7-9 carte), master ~55-100+ (14+ carte)
   moves: {
     initialMoves: 16,
-    maxMovesCap: 30,
-    rechargeBase: 20, // carica richiesta per la prima ricarica mosse
-    rechargeStep: 4, // incremento soglia a ogni ricarica (20 -> 24 -> 28 -> 32 -> ...)
-    rechargeMaxThreshold: 64, // tetto massimo della soglia
-    rechargeReward: 3, // mosse aggiunte a ogni ricarica completata
-    // Curva di carica non lineare: coppie da 2 sbloccano spazio ma non farmano mosse;
-    // catene lunghe (4+) sono il motore vero della ricarica.
+    maxMovesCap: 28,
+    rechargeBase: 18, // carica richiesta per la prima carta
+    rechargeStep: 3, // incremento morbido a ogni ricarica (18 -> 21 -> 24 -> 27 -> 30 -> 33 -> 34)
+    rechargeMaxThreshold: 34, // tetto morbido sostenibile da un giocatore esperto con Prism/setup
+    minThresholdFloor: 12, // limite inferiore anche dopo carte Risonanza
+    rechargeReward: 3, // fallback mosse se le carte sono disattivate
+    // Curva di carica non lineare: coppie da 2 sbloccano spazio, catene 4+ e setup spingono la run
     pairCharge: 0.5, // carica per coppia da 2 nodi
     tripleCharge: 2.0, // carica per catena da 3 nodi
-    chainChargeBonusPerExtra: 0.35, // bonus efficienza per ogni nodo oltre il 4° nella catena
-    loopChargeCap: 8, // tetto carica da un Loop (premiante ma impedisce mosse infinite)
+    chainChargeBonusPerExtra: 0.4, // bonus efficienza per ogni nodo oltre il 4° nella catena
+    loopChargeCap: 8, // tetto carica da un Loop (forte, ma impedisce mosse infinite)
+    blastChargeFactor: 0.45, // frazione di carica data dai nodi indiretti distrutti da Nova/Beam
+    monsterChainBonusMovesAt: 10, // +1 mossa istantanea su catena non-loop costruita >= 10 nodi
     lowMovesThreshold: 4, // soglia sotto cui il contatore mosse pulsa in rosso
+  },
+
+  // Sistema di carte tattiche su ricarica in modalità Flow (unica fonte dei nodi speciali)
+  cards: {
+    enabled: true,
+    choicesPerRecharge: 2,
+    maxSameSpecialOnBoard: 2, // evita accumulo eccessivo dello stesso nodo speciale
+    lowMovesReserveBias: 5, // sotto questa soglia propone più spesso Riserva (+4 Mosse) nello slot 2
+    deck: [
+      {
+        id: 'nova',
+        kind: 'special',
+        special: 'nova',
+        title: 'Nova 3×3',
+        badge: '+2 Mosse',
+        desc: 'Genera un nodo esplosivo 3×3 sulla griglia.',
+        moves: 2,
+        accent: '#fb923c',
+      },
+      {
+        id: 'prism',
+        kind: 'special',
+        special: 'prism',
+        title: 'Prism',
+        badge: '+2 Mosse',
+        desc: 'Jolly ponte: collega e cambia colore nella stessa catena.',
+        moves: 2,
+        accent: '#e879f9',
+      },
+      {
+        id: 'beam',
+        kind: 'special',
+        special: 'beam',
+        title: 'Beam',
+        badge: '+2 Mosse',
+        desc: 'Spara un laser lungo la direzione di ingresso (riga, colonna o diagonale).',
+        moves: 2,
+        accent: '#38bdf8',
+      },
+      {
+        id: 'reserve',
+        kind: 'moves',
+        title: 'Riserva',
+        badge: '+4 Mosse',
+        desc: 'Ricarica sicura di mosse extra per allungare la run.',
+        moves: 4,
+        accent: '#34d399',
+      },
+      {
+        id: 'overclock',
+        kind: 'perk',
+        perk: 'overclock',
+        maxStacks: 2,
+        scoreBonusPerStack: 0.25,
+        minChainForBonus: 5,
+        title: 'Overclock',
+        badge: '+2 Mosse',
+        desc: '+25% punti su tutte le catene 5+ fino a fine partita.',
+        moves: 2,
+        accent: '#facc15',
+      },
+      {
+        id: 'resonance',
+        kind: 'perk',
+        perk: 'resonance',
+        maxStacks: 2,
+        thresholdReduction: 3,
+        title: 'Risonanza',
+        badge: '+2 Mosse',
+        desc: 'Riduce di -3 la soglia della barra ricarica fino a fine partita.',
+        moves: 2,
+        accent: '#a78bfa',
+      },
+    ],
   },
 
   // Regole della modalità Clear (svuota griglia senza refill, con compattazione colonne)
   clear: {
     startColorCount: 5, // Board 1-2 con 5 colori/forme
     unlock6thAtBoard: 3, // dalla Board 3 entra il 6° colore/forma
-    // Numero massimo di nodi rimasti a fine board per avanzare alla board successiva
-    // (indice 0 = Board 1, l'ultimo valore vale per tutte le board successive)
     maxRemainingByBoard: [6, 5, 6, 5, 4],
-    perfectClearBonus: 1500, // bonus per 0 nodi rimasti
-    nearClearBonus: 500, // bonus per 1-2 nodi rimasti
-    boardClearBaseBonus: 250, // bonus base al superamento della board
-    boardTransitionDelayMs: 950, // breve pausa celebrativa prima della discesa della nuova board
+    perfectClearBonus: 1500,
+    nearClearBonus: 500,
+    boardClearBaseBonus: 250,
+    boardTransitionDelayMs: 950,
   },
 
   // Punteggio
@@ -74,7 +148,7 @@ export const LINK_CONFIG = {
   // Animazioni di cascata, gravità reale, compattazione orizzontale e squash elastico (su dt virtuale)
   animation: {
     cascadeStaggerMs: 30, // intervallo tra lo scoppio di un nodo e il successivo lungo la catena
-    loopExtraStaggerMs: 16, // cadenza più rapida per i nodi extra puliti dal Loop
+    loopExtraStaggerMs: 16, // cadenza più rapida per i nodi extra puliti da Loop / Nova / Beam
     cascadeEndHoldMs: 50, // micro-respiro tra ultimo pop e avvio caduta
     gravityCellsPerSec2: 48, // accelerazione gravitazionale (celle / s^2)
     maxFallSpeedCellsPerSec: 23, // velocità terminale caduta
@@ -86,18 +160,25 @@ export const LINK_CONFIG = {
     landingBounceDurationMs: 145, // durata rientro elastico a scala 1.0
     selectPulseAmp: 0.14, // micro-bump quando un nodo entra nella catena
     selectPulseDurationMs: 150,
+    specialSpawnDurationMs: 340, // animazione comparsa di un nuovo nodo speciale
+    beamRayDurationMs: 280, // durata scia laser allo sparo del Beam
     shuffleDurationMs: 280,
     landingTickEnabled: true, // micro-thock filtrato quando i nodi toccano terra
   },
 
   // Juice visivo specifico LinkClear
   juice: {
-    shakeMinChain: 5, // screen shake su catene lunghe (>= 5) o Loop
-    hitstopMinChain: 6, // micro-hitstop visivo su super-catene o Loop
+    shakeMinChain: 5, // screen shake su catene lunghe (>= 5), Loop o esplosioni speciali
+    hitstopMinChain: 6, // micro-hitstop visivo su super-catene, Loop o Nova/Beam
     boardFill: 'rgba(15, 20, 34, 0.56)',
     boardStroke: 'rgba(255, 255, 255, 0.08)',
     cellDot: 'rgba(255, 255, 255, 0.07)',
     loopGlow: '#fef08a',
+    novaColor: '#fb923c',
+    novaCore: '#fef08a',
+    beamColor: '#38bdf8',
+    beamCore: '#e0f2fe',
+    prismColor: '#e879f9',
   },
 
   // Palette forme + colori abbinati (6 tipi ben distinti anche per daltonici)
@@ -119,6 +200,9 @@ export const LINK_CONFIG = {
     linkClear: {
       hasGameOver: true,
       noRefill: true,
+      cards: {
+        enabled: false,
+      },
       rules: {
         // In Clear il Loop dà bonus punteggio ma non spazza via un intero colore gratis
         loopMode: 'score-bonus',
@@ -140,6 +224,7 @@ export function resolveLinkConfig(modeId = 'linkFlow', overrides = null) {
     grid: { ...LINK_CONFIG.grid, ...(preset.grid || {}), ...(ov.grid || {}) },
     rules: { ...LINK_CONFIG.rules, ...(preset.rules || {}), ...(ov.rules || {}) },
     moves: { ...LINK_CONFIG.moves, ...(preset.moves || {}), ...(ov.moves || {}) },
+    cards: { ...LINK_CONFIG.cards, ...(preset.cards || {}), ...(ov.cards || {}) },
     clear: { ...LINK_CONFIG.clear, ...(preset.clear || {}), ...(ov.clear || {}) },
     scoring: { ...LINK_CONFIG.scoring, ...(preset.scoring || {}), ...(ov.scoring || {}) },
     animation: { ...LINK_CONFIG.animation, ...(preset.animation || {}), ...(ov.animation || {}) },
