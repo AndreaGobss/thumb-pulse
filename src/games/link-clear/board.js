@@ -470,6 +470,26 @@ export function createLinkBoard(initialConfig) {
     };
   }
 
+  function hasActiveAnimations(now) {
+    const bounceDur = cfg.animation.landingBounceDurationMs ?? 145;
+    const selectDur = cfg.animation.selectPulseDurationMs ?? 150;
+    const spawnDur = cfg.animation.specialSpawnDurationMs ?? 340;
+    const shuffleDur = cfg.animation.shuffleDurationMs ?? 280;
+
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const node = grid[r][c];
+        if (!node) continue;
+        if (node.falling || node.sliding) return true;
+        if (node.squashAt !== null && now - node.squashAt < bounceDur) return true;
+        if (node.selectedAt !== null && now - node.selectedAt < selectDur) return true;
+        if (node.specialSpawnAt !== null && now - node.specialSpawnAt < spawnDur) return true;
+        if (node.shuffleAt !== null && now - node.shuffleAt < shuffleDur) return true;
+      }
+    }
+    return false;
+  }
+
   function setConfig(nextConfig) {
     cfg = nextConfig;
   }
@@ -497,5 +517,6 @@ export function createLinkBoard(initialConfig) {
     removeAndCompact,
     shufflePreservingCounts,
     updatePhysics,
+    hasActiveAnimations,
   };
 }

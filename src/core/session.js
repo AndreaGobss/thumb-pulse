@@ -30,6 +30,9 @@ export function createSession({
 
   let hapticsEnabled = Boolean(initialHapticsEnabled);
   let rafId = null;
+  let idleTimerId = null;
+
+  const AMBIENT_IDLE_INTERVAL_MS = 42; // ~24 fps per micro-pulsazioni idle (sotto maxDtSeconds = 50ms)
 
   /**
    * Clock di gioco virtuale (gameTimeMs = performance.now() - clockOffsetMs):
@@ -65,6 +68,29 @@ export function createSession({
       cancelAnimationFrame(rafId);
       rafId = null;
     }
+    if (idleTimerId !== null) {
+      clearTimeout(idleTimerId);
+      idleTimerId = null;
+    }
+  }
+
+  /**
+   * Risveglia immediatamente il loop rAF se l'engine attivo era in idle sleep o throttle ambient.
+   * Riallinea lastFrameWallMs così il primo frame al risveglio ha dt pulito e toGameTime resta coerente.
+   */
+  function wake(wallNow = performance.now()) {
+    if (sessionState.phase !== 'playing') {
+      return frozenGameTime;
+    }
+    if (rafId === null) {
+      if (idleTimerId !== null) {
+        clearTimeout(idleTimerId);
+        idleTimerId = null;
+      }
+      lastFrameWallMs = wallNow;
+      rafId = requestAnimationFrame(tick);
+    }
+    return toGameTime(wallNow);
   }
 
   function vibrate(durationMs) {
@@ -145,6 +171,7 @@ export function createSession({
 
   const hostContext = {
     vibrate,
+    wake,
     getMetrics() {
       return stage.getMetrics();
     },
@@ -159,6 +186,7 @@ export function createSession({
   // ---------- loop e countdown ----------
 
   function tick() {
+    rafId = null;
     if (sessionState.phase !== 'playing') {
       return;
     }
@@ -183,6 +211,22 @@ export function createSession({
     }
 
     stage.render(buildRenderState(), gameNow, clampedDtSeconds, game.renderer);
+
+    // Policy di risparmio energetico opzionale (es. LinkClear fermo tra una mossa e l'altra)
+    const framePolicy = game.getFramePolicy ? game.getFramePolicy(gameNow) : 'continuous';
+    if (framePolicy === 'idle') {
+      return;
+    }
+    if (framePolicy === 'idle-ambient') {
+      idleTimerId = setTimeout(() => {
+        idleTimerId = null;
+        if (sessionState.phase === 'playing' && rafId === null) {
+          rafId = requestAnimationFrame(tick);
+        }
+      }, AMBIENT_IDLE_INTERVAL_MS);
+      return;
+    }
+
     rafId = requestAnimationFrame(tick);
   }
 
@@ -239,27 +283,25 @@ export function createSession({
     if (sessionState.phase !== 'playing') {
       return;
     }
+    const eventTime = wake(pointer.time);
     const game = getActiveGame();
-    game.handlePointerDown(pointer, toGameTime(pointer.time), stage.getMetrics());
+    game.handlePointerDown(pointer, eventTime, stage.getMetrics());
   }
 
   function handlePointerMove(pointer) {
     if (sessionState.phase !== 'playing') {
       return;
     }
+    const eventTime = wake(pointer.time);
     const game = getActiveGame();
-    game.handlePointerMove(pointer, toGameTime(pointer.time), stage.getMetrics());
+    game.handlePointerMove(pointer, eventTime, stage.getMetrics());
   }
 
   function handlePointerUp(pointer) {
     const game = getActiveGame();
     const isPlaying = sessionState.phase === 'playing';
-    game.handlePointerUp(
-      pointer,
-      isPlaying ? toGameTime(pointer.time) : frozenGameTime,
-      stage.getMetrics(),
-      { isPlaying }
-    );
+    const eventTime = isPlaying ? wake(pointer.time) : frozenGameTime;
+    game.handlePointerUp(pointer, eventTime, stage.getMetrics(), { isPlaying });
   }
 
   // ---------- transizioni della macchina a stati ----------

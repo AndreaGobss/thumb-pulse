@@ -46,6 +46,105 @@ function lerpHexColor(hexA, hexB, t) {
  * dentro il contesto già configurato dallo stage condiviso (`core/stage.js`).
  */
 export function createClassicRenderer() {
+  // Cache offscreen per i corpi dei target circolari (elimina shadowBlur e radialGradient a 120Hz)
+  let targetBucketKey = '';
+  const targetSpriteCache = new Map();
+
+  function getTargetBodySprite(radius, dpr, color, fillAlpha, withCore) {
+    if (typeof document === 'undefined') return null;
+    const st = CONFIG.target.style || {};
+    const bucketKey = `${radius.toFixed(2)}|${dpr}|${st.fillStyle}|${st.glowBlurPx}|${st.glowAlpha}|${st.specularAlpha}|${st.innerRing}|${st.innerRingRatio}|${st.innerRingAlpha}|${st.cardinalTicks}|${st.coreStyle}|${st.coreSizePx}`;
+    if (bucketKey !== targetBucketKey) {
+      targetBucketKey = bucketKey;
+      targetSpriteCache.clear();
+    }
+
+    const key = `${color}|${fillAlpha.toFixed(3)}|${withCore ? 1 : 0}`;
+    const cached = targetSpriteCache.get(key);
+    if (cached) return cached;
+
+    const glowBlur = st.glowBlurPx ?? 0;
+    const glowAlpha = st.glowAlpha ?? 0;
+    const pad = Math.ceil(Math.max(8, glowBlur * 1.65 + CONFIG.target.targetBorderWidth + 4));
+    const halfCss = Math.ceil(radius + pad);
+    const sizeCss = halfCss * 2;
+
+    const off = document.createElement('canvas');
+    off.width = Math.max(1, Math.ceil(sizeCss * dpr));
+    off.height = Math.max(1, Math.ceil(sizeCss * dpr));
+    const sctx = off.getContext('2d');
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sctx.translate(halfCss, halfCss);
+
+    if (glowBlur > 0 && glowAlpha > 0.01) {
+      sctx.save();
+      sctx.shadowColor = rgba(color, glowAlpha);
+      sctx.shadowBlur = glowBlur;
+      sctx.beginPath();
+      sctx.arc(0, 0, radius, 0, Math.PI * 2);
+      sctx.strokeStyle = rgba(color, Math.min(1, glowAlpha + 0.35));
+      sctx.lineWidth = CONFIG.target.targetBorderWidth;
+      sctx.stroke();
+      sctx.restore();
+    }
+
+    drawCircleFill(sctx, 0, 0, radius, color, fillAlpha);
+
+    if ((st.specularAlpha ?? 0) > 0.01) {
+      sctx.save();
+      sctx.beginPath();
+      sctx.arc(
+        0,
+        0,
+        radius - CONFIG.target.targetBorderWidth * 0.8,
+        -Math.PI * 0.82,
+        -Math.PI * 0.18
+      );
+      sctx.strokeStyle = `rgba(255, 255, 255, ${st.specularAlpha})`;
+      sctx.lineWidth = 2;
+      sctx.lineCap = 'round';
+      sctx.stroke();
+      sctx.restore();
+    }
+
+    sctx.beginPath();
+    sctx.arc(0, 0, radius, 0, Math.PI * 2);
+    sctx.lineWidth = CONFIG.target.targetBorderWidth;
+    sctx.strokeStyle = color;
+    sctx.stroke();
+
+    if (st.innerRing) {
+      sctx.beginPath();
+      sctx.arc(0, 0, radius * (st.innerRingRatio ?? 0.76), 0, Math.PI * 2);
+      sctx.lineWidth = 1.25;
+      sctx.strokeStyle = rgba(color, st.innerRingAlpha ?? 0.36);
+      sctx.stroke();
+    }
+
+    if (st.cardinalTicks) {
+      const inner = radius * 0.78;
+      const outer = radius * 0.96;
+      sctx.strokeStyle = rgba(color, 0.75);
+      sctx.lineWidth = 1.5;
+      sctx.lineCap = 'round';
+      for (let i = 0; i < 4; i += 1) {
+        const a = (i * Math.PI) / 2;
+        sctx.beginPath();
+        sctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+        sctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+        sctx.stroke();
+      }
+    }
+
+    if (withCore) {
+      drawCore(sctx, 0, 0, color);
+    }
+
+    const entry = { canvas: off, halfCss, sizeCss };
+    targetSpriteCache.set(key, entry);
+    return entry;
+  }
+
   function getTargetRadius(width) {
     const { radiusRatio, minRadiusPx, maxRadiusPx } = CONFIG.target;
     return clamp(width * radiusRatio, minRadiusPx, maxRadiusPx);
@@ -360,14 +459,17 @@ export function createClassicRenderer() {
         const px = pA.x + (pB.x - pA.x) * localT;
         const py = pA.y + (pB.y - pA.y) * localT;
 
-        ctx.save();
-        ctx.shadowColor = headColor;
-        ctx.shadowBlur = 12;
-        ctx.fillStyle = rgba('#ffffff', Math.sin(flowT * Math.PI) * 0.92 * alpha);
+        const dotR = Math.max(2.6, trackW * 0.45);
+        const dotAlpha = Math.sin(flowT * Math.PI) * alpha;
+        ctx.fillStyle = rgba(headColor, dotAlpha * 0.36);
         ctx.beginPath();
-        ctx.arc(px, py, Math.max(2.6, trackW * 0.45), 0, Math.PI * 2);
+        ctx.arc(px, py, dotR * 2.2, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
+
+        ctx.fillStyle = rgba('#ffffff', dotAlpha * 0.94);
+        ctx.beginPath();
+        ctx.arc(px, py, dotR, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       // Micro-chevron direzionali pulsanti in onda dallo Start verso la coda
@@ -481,32 +583,40 @@ export function createClassicRenderer() {
       (approachStyle === 'fading' ? baseAlpha * (0.3 + 0.7 * (1 - progress)) : baseAlpha * fadeIn) *
       alphaMul;
 
-    ctx.lineWidth = approachLineWidth;
     ctx.lineCap = 'round';
 
-    if (approachStyle === 'soft-glow') {
-      ctx.shadowColor = strokeColor;
-      ctx.shadowBlur = 10;
-      ctx.strokeStyle = rgba(strokeColor, clamp(alpha * 0.95, 0, 1));
-    } else {
-      ctx.strokeStyle = `rgba(248, 250, 252, ${clamp(alpha, 0, 1)})`;
-    }
-
-    if (approachStyle === 'segmented') {
-      const segs = 4;
-      const gap = 0.22;
-      const span = (Math.PI * 2) / segs - gap;
-      const spin = (1 - progress) * 0.55;
-      for (let i = 0; i < segs; i += 1) {
-        const a0 = spin + i * ((Math.PI * 2) / segs);
+    const drawRingGeometry = () => {
+      if (approachStyle === 'segmented') {
+        const segs = 4;
+        const gap = 0.22;
+        const span = (Math.PI * 2) / segs - gap;
+        const spin = (1 - progress) * 0.55;
+        for (let i = 0; i < segs; i += 1) {
+          const a0 = spin + i * ((Math.PI * 2) / segs);
+          ctx.beginPath();
+          ctx.arc(x, y, approachRadius, a0, a0 + span);
+          ctx.stroke();
+        }
+      } else {
         ctx.beginPath();
-        ctx.arc(x, y, approachRadius, a0, a0 + span);
+        ctx.arc(x, y, approachRadius, 0, Math.PI * 2);
         ctx.stroke();
       }
+    };
+
+    if (approachStyle === 'soft-glow') {
+      // Alone stratificato al posto di shadowBlur: neon pulito senza Gaussian blur a 120Hz
+      ctx.lineWidth = approachLineWidth * 3.2;
+      ctx.strokeStyle = rgba(strokeColor, clamp(alpha * 0.22, 0, 1));
+      drawRingGeometry();
+
+      ctx.lineWidth = approachLineWidth;
+      ctx.strokeStyle = rgba(strokeColor, clamp(alpha * 0.95, 0, 1));
+      drawRingGeometry();
     } else {
-      ctx.beginPath();
-      ctx.arc(x, y, approachRadius, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.lineWidth = approachLineWidth;
+      ctx.strokeStyle = `rgba(248, 250, 252, ${clamp(alpha, 0, 1)})`;
+      drawRingGeometry();
     }
 
     ctx.restore();
@@ -769,18 +879,19 @@ export function createClassicRenderer() {
       ctx.restore();
     }
 
-    // 2. Aura esterna (glow) coerente con lo stile Target Lab
+    // 2. Aura esterna (glow stratificato senza shadowBlur per-frame)
     const glowBlur = st.glowBlurPx ?? 0;
     const glowAlpha = st.glowAlpha ?? 0;
     if (glowBlur > 0 && glowAlpha > 0.01) {
-      ctx.save();
-      ctx.shadowColor = rgba(color, Math.min(1, glowAlpha * (isBurstHead ? 1.15 : 0.8)));
-      ctx.shadowBlur = glowBlur;
+      const gAlpha = Math.min(1, glowAlpha * (isBurstHead ? 1.15 : 0.8));
       traceLocalBurstShape(ctx, radius, shape, concaveDepth, concaveSmooth);
-      ctx.strokeStyle = rgba(color, Math.min(1, glowAlpha + 0.35));
-      ctx.lineWidth = CONFIG.target.targetBorderWidth;
+      ctx.strokeStyle = rgba(color, gAlpha * 0.24);
+      ctx.lineWidth = CONFIG.target.targetBorderWidth + Math.min(14, glowBlur * 0.65);
       ctx.stroke();
-      ctx.restore();
+
+      ctx.strokeStyle = rgba(color, gAlpha * 0.42);
+      ctx.lineWidth = CONFIG.target.targetBorderWidth + Math.min(7, glowBlur * 0.32);
+      ctx.stroke();
     }
 
     // 3. Riempimento del corpo (radial-rim / radial-center / soft-glass / flat) clippato alla forma
@@ -901,7 +1012,7 @@ export function createClassicRenderer() {
     ctx.restore();
   }
 
-  function drawTarget(ctx, width, height, target, now, baseRadius, burstHeadIds) {
+  function drawTarget(ctx, width, height, target, now, baseRadius, burstHeadIds, dpr = 1) {
     if (target.type === 'burst') {
       drawBurstTarget(ctx, width, height, target, now, baseRadius, burstHeadIds.has(target.id));
       return;
@@ -927,84 +1038,36 @@ export function createClassicRenderer() {
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // 2. Aura esterna opzionale (Target Lab glow)
-    const glowBlur = st.glowBlurPx ?? 0;
-    const glowAlpha = st.glowAlpha ?? 0;
-    if (glowBlur > 0 && glowAlpha > 0.01) {
-      ctx.save();
-      ctx.shadowColor = rgba(palette.stroke, glowAlpha);
-      ctx.shadowBlur = glowBlur;
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
-      ctx.strokeStyle = rgba(palette.stroke, Math.min(1, glowAlpha + 0.35));
-      ctx.lineWidth = CONFIG.target.targetBorderWidth;
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 3. Riempimento del corpo
     const trackingBoost = target.type === 'swipe' && target.status === 'tracking' ? 1.45 : 1;
-    drawCircleFill(
-      ctx,
-      x,
-      y,
-      radius,
-      palette.stroke,
-      Math.min(0.65, (st.fillAlpha ?? 0.26) * trackingBoost)
-    );
+    const fillAlpha = Math.min(0.65, (st.fillAlpha ?? 0.26) * trackingBoost);
+    const isSwipe = target.type === 'swipe';
+    const bodySprite = getTargetBodySprite(radius, dpr, palette.stroke, fillAlpha, !isSwipe);
 
-    // Riflesso superiore opzionale (specular arc)
-    if ((st.specularAlpha ?? 0) > 0.01) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(
-        x,
-        y,
-        radius - CONFIG.target.targetBorderWidth * 0.8,
-        -Math.PI * 0.82,
-        -Math.PI * 0.18
+    if (bodySprite) {
+      ctx.drawImage(
+        bodySprite.canvas,
+        x - bodySprite.halfCss,
+        y - bodySprite.halfCss,
+        bodySprite.sizeCss,
+        bodySprite.sizeCss
       );
-      ctx.strokeStyle = `rgba(255, 255, 255, ${st.specularAlpha})`;
-      ctx.lineWidth = 2;
-      ctx.lineCap = 'round';
-      ctx.stroke();
+      if (isSwipe) {
+        drawSwipeIndicator(ctx, x, y, target, radius, palette);
+      }
       ctx.restore();
+      return;
     }
 
-    // 4. Bordo esterno nitido
+    // Fallback diretto (es. ambiente headless senza document)
+    drawCircleFill(ctx, x, y, radius, palette.stroke, fillAlpha);
+
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.lineWidth = CONFIG.target.targetBorderWidth;
     ctx.strokeStyle = palette.stroke;
     ctx.stroke();
 
-    // Bordo interno hairline opzionale
-    if (st.innerRing) {
-      ctx.beginPath();
-      ctx.arc(x, y, radius * (st.innerRingRatio ?? 0.76), 0, Math.PI * 2);
-      ctx.lineWidth = 1.25;
-      ctx.strokeStyle = rgba(palette.stroke, st.innerRingAlpha ?? 0.36);
-      ctx.stroke();
-    }
-
-    // Micro-tacche cardinali opzionali
-    if (st.cardinalTicks) {
-      const inner = radius * 0.78;
-      const outer = radius * 0.96;
-      ctx.strokeStyle = rgba(palette.stroke, 0.75);
-      ctx.lineWidth = 1.5;
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 4; i += 1) {
-        const a = (i * Math.PI) / 2;
-        ctx.beginPath();
-        ctx.moveTo(x + Math.cos(a) * inner, y + Math.sin(a) * inner);
-        ctx.lineTo(x + Math.cos(a) * outer, y + Math.sin(a) * outer);
-        ctx.stroke();
-      }
-    }
-
-    // 5. Indicatore centrale: chevron per swipe, nucleo configurabile per tap/double
-    if (target.type === 'swipe') {
+    if (isSwipe) {
       drawSwipeIndicator(ctx, x, y, target, radius, palette);
     } else {
       drawCore(ctx, x, y, palette.stroke);
@@ -1014,7 +1077,7 @@ export function createClassicRenderer() {
   }
 
   function renderWorld(ctx, metrics, state, visualNow) {
-    const { width, height } = metrics;
+    const { width, height, dpr = 1 } = metrics;
     const radius = getTargetRadius(width);
 
     drawComfortZoneGuide(ctx, width, height);
@@ -1031,12 +1094,12 @@ export function createClassicRenderer() {
     // Disegna prima i nodi non-head e poi i nodi attivi burst così il nodo da colpire resta sempre sopra
     for (const target of targets) {
       if (!burstHeadIds.has(target.id)) {
-        drawTarget(ctx, width, height, target, visualNow, radius, burstHeadIds);
+        drawTarget(ctx, width, height, target, visualNow, radius, burstHeadIds, dpr);
       }
     }
     for (const target of targets) {
       if (burstHeadIds.has(target.id)) {
-        drawTarget(ctx, width, height, target, visualNow, radius, burstHeadIds);
+        drawTarget(ctx, width, height, target, visualNow, radius, burstHeadIds, dpr);
       }
     }
   }

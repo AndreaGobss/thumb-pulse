@@ -96,6 +96,177 @@ function traceNodeShape(ctx, shape, radius) {
  * la scia di selezione (multicolore attraverso Prism) e il preview di Loop/esplosioni.
  */
 export function createLinkRenderer(getConfig) {
+  // Cache offscreen per frame statico della griglia e sprite dei nodi (evita shadowBlur & radialGradient a 120Hz)
+  let boardCache = { key: '', canvas: null };
+  let spriteBucketKey = '';
+  const spriteCache = new Map();
+
+  function createOffscreenCanvas(physW, physH) {
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(physW));
+    c.height = Math.max(1, Math.ceil(physH));
+    return c;
+  }
+
+  function ensureSpriteBucket(layout, dpr, cfg) {
+    const key = `${layout.nodeRadius.toFixed(2)}|${dpr}|${cfg.juice.loopGlow}|${cfg.juice.novaColor}|${cfg.juice.novaCore}|${cfg.juice.beamColor}|${cfg.juice.beamCore}|${cfg.juice.prismColor}`;
+    if (key !== spriteBucketKey) {
+      spriteBucketKey = key;
+      spriteCache.clear();
+    }
+  }
+
+  function getNormalNodeSprite(typeIndex, variant, r, dpr, cfg) {
+    const key = `n|${typeIndex}|${variant}`;
+    const cached = spriteCache.get(key);
+    if (cached) return cached;
+
+    const spec = getTypeSpec(typeIndex);
+    const st = CONFIG.target.style || {};
+    const isSelected = variant === 'selected';
+    const isLoopTarget = variant === 'loop';
+    const isBlastTarget = variant === 'blast';
+    const highlight = variant !== 'idle';
+    const color = isLoopTarget
+      ? cfg.juice.loopGlow
+      : isBlastTarget
+        ? cfg.juice.novaCore
+        : spec.stroke;
+    const glowBlur = highlight
+      ? Math.max(14, (st.glowBlurPx ?? 18) * 0.85)
+      : Math.min(11, (st.glowBlurPx ?? 14) * 0.52);
+
+    // Margine generoso per includere il glow completo e le punte di stella/triangolo/diamante
+    const pad = Math.ceil(glowBlur * 1.7 + r * 0.3 + 6);
+    const halfCss = Math.ceil(r + pad);
+    const sizeCss = halfCss * 2;
+    const off = createOffscreenCanvas(sizeCss * dpr, sizeCss * dpr);
+    if (!off) return null;
+
+    const sctx = off.getContext('2d');
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sctx.translate(halfCss, halfCss);
+
+    if (glowBlur > 0) {
+      sctx.save();
+      sctx.shadowColor = rgba(color, highlight ? 0.72 : 0.34);
+      sctx.shadowBlur = glowBlur;
+      traceNodeShape(sctx, spec.shape, r);
+      sctx.strokeStyle = rgba(color, highlight ? 0.92 : 0.55);
+      sctx.lineWidth = highlight ? 2.6 : 2.1;
+      sctx.stroke();
+      sctx.restore();
+    }
+
+    const fillAlpha = highlight ? 0.44 : 0.25;
+    sctx.save();
+    traceNodeShape(sctx, spec.shape, r);
+    const grad = sctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.15);
+    grad.addColorStop(0, rgba(spec.stroke, fillAlpha * 0.16));
+    grad.addColorStop(0.68, rgba(spec.stroke, fillAlpha * 0.58));
+    grad.addColorStop(1, rgba(spec.stroke, Math.min(0.85, fillAlpha * 1.45)));
+    sctx.fillStyle = grad;
+    sctx.fill();
+    sctx.restore();
+
+    traceNodeShape(sctx, spec.shape, r);
+    sctx.lineWidth = highlight ? 2.75 : 2.15;
+    sctx.strokeStyle = isSelected ? '#ffffff' : color;
+    sctx.stroke();
+
+    sctx.beginPath();
+    sctx.arc(0, 0, highlight ? Math.max(3, r * 0.2) : Math.max(2, r * 0.13), 0, Math.PI * 2);
+    sctx.fillStyle = highlight ? '#ffffff' : rgba(spec.stroke, 0.9);
+    sctx.fill();
+
+    const entry = { canvas: off, halfCss, sizeCss };
+    spriteCache.set(key, entry);
+    return entry;
+  }
+
+  function getSpecialBodySprite(special, isSelected, r, dpr, cfg) {
+    const key = `s|${special}|${isSelected ? 1 : 0}`;
+    const cached = spriteCache.get(key);
+    if (cached) return cached;
+
+    const blur = isSelected ? 22 : 14;
+    const pad = Math.ceil(blur * 1.65 + r * 0.25 + 6);
+    const halfCss = Math.ceil(r + pad);
+    const sizeCss = halfCss * 2;
+    const off = createOffscreenCanvas(sizeCss * dpr, sizeCss * dpr);
+    if (!off) return null;
+
+    const sctx = off.getContext('2d');
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sctx.translate(halfCss, halfCss);
+
+    if (special === 'nova') {
+      const outer = cfg.juice.novaColor || '#fb923c';
+      const core = cfg.juice.novaCore || '#fef08a';
+      sctx.save();
+      sctx.shadowColor = outer;
+      sctx.shadowBlur = blur;
+      const g = sctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
+      g.addColorStop(0, rgba(core, 0.72));
+      g.addColorStop(0.55, rgba(outer, 0.45));
+      g.addColorStop(1, rgba(outer, 0.85));
+      sctx.fillStyle = g;
+      sctx.beginPath();
+      sctx.arc(0, 0, r, 0, Math.PI * 2);
+      sctx.fill();
+      sctx.lineWidth = 2.6;
+      sctx.strokeStyle = isSelected ? '#ffffff' : core;
+      sctx.stroke();
+      sctx.restore();
+
+      sctx.strokeStyle = '#ffffff';
+      sctx.lineWidth = 1.9;
+      sctx.lineCap = 'round';
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i * Math.PI) / 4;
+        const innerR = r * 0.28;
+        const outerR = i % 2 === 0 ? r * 0.64 : r * 0.5;
+        sctx.beginPath();
+        sctx.moveTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
+        sctx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
+        sctx.stroke();
+      }
+    } else if (special === 'beam') {
+      const outer = cfg.juice.beamColor || '#38bdf8';
+      const core = cfg.juice.beamCore || '#e0f2fe';
+      sctx.save();
+      sctx.shadowColor = outer;
+      sctx.shadowBlur = blur;
+      const g = sctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
+      g.addColorStop(0, rgba(core, 0.62));
+      g.addColorStop(0.65, rgba(outer, 0.36));
+      g.addColorStop(1, rgba(outer, 0.78));
+      sctx.fillStyle = g;
+      sctx.beginPath();
+      sctx.arc(0, 0, r, 0, Math.PI * 2);
+      sctx.fill();
+      sctx.lineWidth = 2.6;
+      sctx.strokeStyle = isSelected ? '#ffffff' : core;
+      sctx.stroke();
+      sctx.restore();
+    } else if (special === 'prism') {
+      // Halo prismatico pre-sfocato (la sfumatura rotante interna resta live ma senza shadowBlur)
+      sctx.save();
+      sctx.shadowColor = cfg.juice.prismColor || '#e879f9';
+      sctx.shadowBlur = blur;
+      traceRoundedPolygon(sctx, 6, r * 1.08, -Math.PI / 2, 0.16);
+      sctx.lineWidth = 3;
+      sctx.strokeStyle = rgba(cfg.juice.prismColor || '#e879f9', isSelected ? 0.9 : 0.65);
+      sctx.stroke();
+      sctx.restore();
+    }
+
+    const entry = { canvas: off, halfCss, sizeCss };
+    spriteCache.set(key, entry);
+    return entry;
+  }
+
   function getLayout(metrics) {
     const cfg = getConfig();
     const g = cfg.grid;
@@ -233,7 +404,44 @@ export function createLinkRenderer(getConfig) {
     return { scaleX, scaleY };
   }
 
-  function drawBoardFrame(ctx, layout, cfg) {
+  function drawBoardFrame(ctx, layout, cfg, dpr = 1) {
+    const cacheKey = `${layout.boardW}|${layout.boardH}|${layout.cols}|${layout.rows}|${layout.cellSize}|${layout.gridX - layout.boardX}|${dpr}|${cfg.juice.boardFill}|${cfg.juice.boardStroke}|${cfg.juice.cellDot}`;
+
+    if (boardCache.key !== cacheKey) {
+      const off = createOffscreenCanvas(layout.boardW * dpr, layout.boardH * dpr);
+      if (off) {
+        const bctx = off.getContext('2d');
+        bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        traceRoundedRect(bctx, 0, 0, layout.boardW, layout.boardH, 22);
+        bctx.fillStyle = cfg.juice.boardFill;
+        bctx.fill();
+        bctx.lineWidth = 1.25;
+        bctx.strokeStyle = cfg.juice.boardStroke;
+        bctx.stroke();
+
+        const padX = layout.gridX - layout.boardX;
+        const padY = layout.gridY - layout.boardY;
+        bctx.fillStyle = cfg.juice.cellDot;
+        for (let r = 0; r < layout.rows; r += 1) {
+          for (let c = 0; c < layout.cols; c += 1) {
+            const cx = padX + (c + 0.5) * layout.cellSize;
+            const cy = padY + (r + 0.5) * layout.cellSize;
+            bctx.beginPath();
+            bctx.arc(cx, cy, 1.5, 0, Math.PI * 2);
+            bctx.fill();
+          }
+        }
+        boardCache = { key: cacheKey, canvas: off };
+      } else {
+        boardCache = { key: cacheKey, canvas: null };
+      }
+    }
+
+    if (boardCache.canvas) {
+      ctx.drawImage(boardCache.canvas, layout.boardX, layout.boardY, layout.boardW, layout.boardH);
+      return;
+    }
+
     ctx.save();
     traceRoundedRect(ctx, layout.boardX, layout.boardY, layout.boardW, layout.boardH, 22);
     ctx.fillStyle = cfg.juice.boardFill;
@@ -292,20 +500,27 @@ export function createLinkRenderer(getConfig) {
 
       const outerColor = ray.color || cfg.juice.beamColor || '#38bdf8';
       const coreColor = cfg.juice.beamCore || '#e0f2fe';
+      const midWidth = Math.max(8, layout.nodeRadius * 0.95 * widthMul);
 
+      // Glow stratificato senza shadowBlur: resa neon identica ma ~15x più leggera su GPU mobile
       ctx.save();
-      ctx.globalAlpha = alpha * 0.52;
-      ctx.shadowColor = outerColor;
-      ctx.shadowBlur = isPreview ? 12 : 20;
+      ctx.globalAlpha = alpha * (isPreview ? 0.16 : 0.22);
       ctx.strokeStyle = outerColor;
-      ctx.lineWidth = Math.max(8, layout.nodeRadius * 0.95 * widthMul);
+      ctx.lineWidth = midWidth * 1.9;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha * 0.52;
+      ctx.strokeStyle = outerColor;
+      ctx.lineWidth = midWidth;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(x2, y2);
       ctx.stroke();
 
       ctx.globalAlpha = alpha * 0.95;
-      ctx.shadowBlur = 0;
       ctx.strokeStyle = coreColor;
       ctx.lineWidth = Math.max(2.5, layout.nodeRadius * 0.28 * widthMul);
       ctx.beginPath();
@@ -352,16 +567,24 @@ export function createLinkRenderer(getConfig) {
         grad.addColorStop(0, rgba(cA, isLoopClosed ? 0.56 : 0.42));
         grad.addColorStop(1, rgba(cB, isLoopClosed ? 0.56 : 0.42));
 
+        // Alone esterno morbido + corpo catena senza shadowBlur
+        const outerW = Math.max(6, layout.nodeRadius * 0.58);
         ctx.save();
-        ctx.shadowColor = cB;
-        ctx.shadowBlur = isLoopClosed ? 18 : 11;
+        ctx.globalAlpha = isLoopClosed ? 0.34 : 0.24;
         ctx.strokeStyle = grad;
-        ctx.lineWidth = Math.max(6, layout.nodeRadius * 0.58);
+        ctx.lineWidth = outerW * (isLoopClosed ? 2.1 : 1.75);
         ctx.beginPath();
         ctx.moveTo(pA.x, pA.y);
         ctx.lineTo(pB.x, pB.y);
         ctx.stroke();
         ctx.restore();
+
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = outerW;
+        ctx.beginPath();
+        ctx.moveTo(pA.x, pA.y);
+        ctx.lineTo(pB.x, pB.y);
+        ctx.stroke();
 
         const coreGrad = ctx.createLinearGradient(pA.x, pA.y, pB.x, pB.y);
         coreGrad.addColorStop(0, isLoopClosed ? '#ffffff' : rgba(cA, 0.94));
@@ -409,75 +632,65 @@ export function createLinkRenderer(getConfig) {
       const px = pA.x + (pB.x - pA.x) * localT;
       const py = pA.y + (pB.y - pA.y) * localT;
 
-      ctx.save();
-      ctx.shadowColor = tailColor;
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = rgba('#ffffff', Math.sin(flowT * Math.PI) * 0.88);
+      const dotR = Math.max(2.5, layout.nodeRadius * 0.18);
+      const pulseAlpha = Math.sin(flowT * Math.PI);
+      ctx.fillStyle = rgba(tailColor, pulseAlpha * 0.35);
       ctx.beginPath();
-      ctx.arc(px, py, Math.max(2.5, layout.nodeRadius * 0.18), 0, Math.PI * 2);
+      ctx.arc(px, py, dotR * 2.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
+
+      ctx.fillStyle = rgba('#ffffff', pulseAlpha * 0.92);
+      ctx.beginPath();
+      ctx.arc(px, py, dotR, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();
   }
 
-  /** Disegna i 3 nodi speciali con iconografia neon inconfondibile stile ThumbPulse. */
-  function drawSpecialNode(ctx, node, layout, now, cfg, { isSelected, isArmed, beamAngleRad }) {
+  /** Disegna i 3 nodi speciali usando corpi/halo pre-cachati (zero shadowBlur per frame). */
+  function drawSpecialNode(ctx, node, layout, now, cfg, dpr, { isSelected, isArmed, beamAngleRad }) {
     const { x, y } = cellCenterPx(node.visualX ?? node.col, node.visualY, layout);
     const { scaleX, scaleY } = computeNodeTransform(node, now, cfg);
     const r = layout.nodeRadius;
     const boost = isSelected ? 1.12 : isArmed ? 1.08 : 1.02;
+    const bodySprite = getSpecialBodySprite(node.special, isSelected, r, dpr, cfg);
 
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(scaleX * boost, scaleY * boost);
 
     if (node.special === 'nova') {
-      const outer = cfg.juice.novaColor || '#fb923c';
       const core = cfg.juice.novaCore || '#fef08a';
       const pulse = 1 + Math.sin(now * 0.0085) * 0.07;
 
       // Doppio anello pulsante (stile Pulse)
-      ctx.save();
       ctx.strokeStyle = rgba(core, isSelected ? 0.9 : 0.52);
       ctx.lineWidth = 1.9;
       ctx.beginPath();
       ctx.arc(0, 0, r * 1.18 * pulse, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.restore();
 
-      // Corpo glow radiale caldo
-      ctx.save();
-      ctx.shadowColor = outer;
-      ctx.shadowBlur = isSelected ? 22 : 14;
-      const g = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
-      g.addColorStop(0, rgba(core, 0.72));
-      g.addColorStop(0.55, rgba(outer, 0.45));
-      g.addColorStop(1, rgba(outer, 0.85));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = isSelected ? '#ffffff' : core;
-      ctx.stroke();
-      ctx.restore();
-
-      // 8 micro-raggi radiali (3×3 blast cue)
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.9;
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 8; i += 1) {
-        const a = (i * Math.PI) / 4;
-        const innerR = r * 0.28;
-        const outerR = i % 2 === 0 ? r * 0.64 : r * 0.5;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
-        ctx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
-        ctx.stroke();
+      if (bodySprite) {
+        ctx.drawImage(
+          bodySprite.canvas,
+          -bodySprite.halfCss,
+          -bodySprite.halfCss,
+          bodySprite.sizeCss,
+          bodySprite.sizeCss
+        );
       }
     } else if (node.special === 'prism') {
+      if (bodySprite) {
+        ctx.drawImage(
+          bodySprite.canvas,
+          -bodySprite.halfCss,
+          -bodySprite.halfCss,
+          bodySprite.sizeCss,
+          bodySprite.sizeCss
+        );
+      }
+
       const rot = (now * 0.0014) % (Math.PI * 2);
       const gx = Math.cos(rot) * r;
       const gy = Math.sin(rot) * r;
@@ -487,10 +700,6 @@ export function createLinkRenderer(getConfig) {
       grad.addColorStop(0.7, '#facc15');
       grad.addColorStop(1, '#34d399');
 
-      // Halo prismatico rotante
-      ctx.save();
-      ctx.shadowColor = '#e879f9';
-      ctx.shadowBlur = isSelected ? 22 : 14;
       traceRoundedPolygon(ctx, 6, r * 1.08, -Math.PI / 2, 0.16);
       ctx.fillStyle = grad;
       ctx.globalAlpha = isSelected ? 0.52 : 0.34;
@@ -499,37 +708,26 @@ export function createLinkRenderer(getConfig) {
       ctx.lineWidth = 2.8;
       ctx.strokeStyle = isSelected ? '#ffffff' : grad;
       ctx.stroke();
-      ctx.restore();
 
       // Diamante bianco interno
-      ctx.save();
       traceRoundedPolygon(ctx, 4, r * 0.52, -Math.PI / 2 + Math.sin(now * 0.003) * 0.12, 0.15);
       ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
       ctx.fill();
-      ctx.restore();
     } else if (node.special === 'beam') {
-      const outer = cfg.juice.beamColor || '#38bdf8';
-      const core = cfg.juice.beamCore || '#e0f2fe';
       const hasLiveAxis = typeof beamAngleRad === 'number';
       const rotAngle = hasLiveAxis ? beamAngleRad : 0;
 
-      ctx.save();
-      ctx.shadowColor = outer;
-      ctx.shadowBlur = isSelected ? 22 : 14;
-      const g = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
-      g.addColorStop(0, rgba(core, 0.62));
-      g.addColorStop(0.65, rgba(outer, 0.36));
-      g.addColorStop(1, rgba(outer, 0.78));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = isSelected ? '#ffffff' : core;
-      ctx.stroke();
-      ctx.restore();
+      if (bodySprite) {
+        ctx.drawImage(
+          bodySprite.canvas,
+          -bodySprite.halfCss,
+          -bodySprite.halfCss,
+          bodySprite.sizeCss,
+          bodySprite.sizeCss
+        );
+      }
 
-      // Icona bidirezionale: se agganciato ruota lungo la direzione esatta del laser!
+      // Icona bidirezionale: se agganciato ruota lungo la direzione esatta del laser
       ctx.save();
       ctx.rotate(rotAngle);
       ctx.strokeStyle = '#ffffff';
@@ -539,7 +737,6 @@ export function createLinkRenderer(getConfig) {
       const span = r * 0.56;
       const chev = r * 0.24;
 
-      // Linea centrale + punte opposte (← →)
       ctx.beginPath();
       ctx.moveTo(-span, 0);
       ctx.lineTo(span, 0);
@@ -551,7 +748,6 @@ export function createLinkRenderer(getConfig) {
       ctx.lineTo(-span + chev, chev);
       ctx.stroke();
 
-      // Se non ancora agganciato, disegna anche un leggero asse incrociato per indicare "multidirezionale"
       if (!hasLiveAxis) {
         ctx.globalAlpha = 0.45;
         ctx.lineWidth = 1.6;
@@ -581,36 +777,56 @@ export function createLinkRenderer(getConfig) {
     layout,
     now,
     cfg,
+    dpr,
     { isSelected, isArmed, isLoopTarget, isBlastTarget, dimmed, beamAngleRad }
   ) {
     if (node.special) {
-      drawSpecialNode(ctx, node, layout, now, cfg, { isSelected, isArmed, beamAngleRad });
+      drawSpecialNode(ctx, node, layout, now, cfg, dpr, { isSelected, isArmed, beamAngleRad });
+      return;
+    }
+
+    const { x, y } = cellCenterPx(node.visualX ?? node.col, node.visualY, layout);
+    const { scaleX, scaleY } = computeNodeTransform(node, now, cfg);
+    const r = layout.nodeRadius;
+    const variant = isSelected
+      ? 'selected'
+      : isLoopTarget
+        ? 'loop'
+        : isBlastTarget
+          ? 'blast'
+          : isArmed
+            ? 'armed'
+            : 'idle';
+    const sprite = getNormalNodeSprite(node.type, variant, r, dpr, cfg);
+
+    // Fast-path per il ~95% dei nodi a riposo: singolo drawImage senza save/restore/translate
+    if (
+      sprite &&
+      variant === 'idle' &&
+      !dimmed &&
+      scaleX === 1 &&
+      scaleY === 1
+    ) {
+      ctx.drawImage(
+        sprite.canvas,
+        x - sprite.halfCss,
+        y - sprite.halfCss,
+        sprite.sizeCss,
+        sprite.sizeCss
+      );
       return;
     }
 
     const spec = getTypeSpec(node.type);
-    const { x, y } = cellCenterPx(node.visualX ?? node.col, node.visualY, layout);
-    const { scaleX, scaleY } = computeNodeTransform(node, now, cfg);
-    const r = layout.nodeRadius;
-    const st = CONFIG.target.style || {};
-
-    const highlight = isSelected || isArmed || isLoopTarget || isBlastTarget;
-    const color =
-      isLoopTarget && !isSelected
-        ? cfg.juice.loopGlow
-        : isBlastTarget && !isSelected
-          ? cfg.juice.novaCore
-          : spec.stroke;
     const boostScale = isSelected ? 1.09 : isArmed ? 1.07 : isLoopTarget || isBlastTarget ? 1.05 : 1;
 
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(scaleX * boostScale, scaleY * boostScale);
-    ctx.globalAlpha = dimmed ? 0.36 : 1;
+    if (dimmed) ctx.globalAlpha = 0.36;
 
     if (isArmed || isLoopTarget || isBlastTarget) {
       const pulse = 1 + Math.sin(now * 0.011) * 0.06;
-      ctx.save();
       ctx.strokeStyle = isArmed
         ? CONFIG.colors.armedStroke
         : isLoopTarget
@@ -619,43 +835,17 @@ export function createLinkRenderer(getConfig) {
       ctx.lineWidth = 2;
       traceNodeShape(ctx, spec.shape, r * 1.24 * pulse);
       ctx.stroke();
-      ctx.restore();
     }
 
-    const glowBlur = highlight
-      ? Math.max(14, (st.glowBlurPx ?? 18) * 0.85)
-      : Math.min(11, (st.glowBlurPx ?? 14) * 0.52);
-    if (glowBlur > 0) {
-      ctx.save();
-      ctx.shadowColor = rgba(color, highlight ? 0.72 : 0.34);
-      ctx.shadowBlur = glowBlur;
-      traceNodeShape(ctx, spec.shape, r);
-      ctx.strokeStyle = rgba(color, highlight ? 0.92 : 0.55);
-      ctx.lineWidth = highlight ? 2.6 : 2.1;
-      ctx.stroke();
-      ctx.restore();
+    if (sprite) {
+      ctx.drawImage(
+        sprite.canvas,
+        -sprite.halfCss,
+        -sprite.halfCss,
+        sprite.sizeCss,
+        sprite.sizeCss
+      );
     }
-
-    const fillAlpha = highlight ? 0.44 : 0.25;
-    ctx.save();
-    traceNodeShape(ctx, spec.shape, r);
-    const grad = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r * 1.15);
-    grad.addColorStop(0, rgba(spec.stroke, fillAlpha * 0.16));
-    grad.addColorStop(0.68, rgba(spec.stroke, fillAlpha * 0.58));
-    grad.addColorStop(1, rgba(spec.stroke, Math.min(0.85, fillAlpha * 1.45)));
-    ctx.fillStyle = grad;
-    ctx.fill();
-    ctx.restore();
-
-    traceNodeShape(ctx, spec.shape, r);
-    ctx.lineWidth = highlight ? 2.75 : 2.15;
-    ctx.strokeStyle = isSelected ? '#ffffff' : color;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(0, 0, highlight ? Math.max(3, r * 0.2) : Math.max(2, r * 0.13), 0, Math.PI * 2);
-    ctx.fillStyle = highlight ? '#ffffff' : rgba(spec.stroke, 0.9);
-    ctx.fill();
 
     ctx.restore();
   }
@@ -728,8 +918,10 @@ export function createLinkRenderer(getConfig) {
   function renderWorld(ctx, metrics, state, visualNow) {
     const cfg = getConfig();
     const layout = getLayout(metrics);
+    const dpr = metrics.dpr || 1;
 
-    drawBoardFrame(ctx, layout, cfg);
+    ensureSpriteBucket(layout, dpr, cfg);
+    drawBoardFrame(ctx, layout, cfg, dpr);
 
     if (state.phase === 'menu' || !state.grid) {
       return;
@@ -786,7 +978,7 @@ export function createLinkRenderer(getConfig) {
           loopClearType !== null && !isLoopTarget && !isSelected && !isBlastTarget;
         const beamAngleRad = beamAnglesById ? beamAnglesById.get(node.id) : undefined;
 
-        drawNode(ctx, node, layout, visualNow, cfg, {
+        drawNode(ctx, node, layout, visualNow, cfg, dpr, {
           isSelected,
           isArmed,
           isLoopTarget,

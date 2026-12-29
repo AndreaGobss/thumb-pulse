@@ -89,6 +89,9 @@ export function createLinkClearEngine({
   let pendingCascade = null;
   let awaitingSettleCheck = false;
   let lastGameNow = 0;
+  let activeUntilGameNow = 0;
+
+  const IDLE_COOLDOWN_MS = 420; // mantiene rAF attivo abbastanza per completare l'easing della barra HUD
 
   const telemetry = {
     movesMade: 0,
@@ -694,6 +697,7 @@ export function createLinkClearEngine({
     pendingCascade = null;
     awaitingSettleCheck = false;
     lastGameNow = gameNow;
+    activeUntilGameNow = gameNow + IDLE_COOLDOWN_MS;
     clearInteraction();
     cards.notifyCardOffer(null);
     resetTelemetry();
@@ -707,6 +711,7 @@ export function createLinkClearEngine({
     cards.notifyCardOffer(null);
     pendingCascade = null;
     awaitingSettleCheck = false;
+    activeUntilGameNow = 0;
     modes.resetTransient();
     state.armedNodeId = null;
     state.statusBanner = null;
@@ -717,8 +722,58 @@ export function createLinkClearEngine({
     state.milestone = null;
   }
 
+  function wakeNow(explicitNow = null) {
+    const now = explicitNow !== null ? explicitNow : host.wake ? host.wake() : lastGameNow;
+    lastGameNow = now;
+    activeUntilGameNow = Math.max(activeUntilGameNow, now + IDLE_COOLDOWN_MS);
+    return now;
+  }
+
   function chooseCard(cardId) {
-    return cards.chooseCard(cardId, lastGameNow);
+    const now = wakeNow();
+    return cards.chooseCard(cardId, now);
+  }
+
+  /**
+   * Policy di scheduling per `core/session.js`:
+   * - `'active'`: piena fluidità nativa (drag, cascate, caduta nodi, effetti o easing HUD);
+   * - `'idle-ambient'`: ~24 fps quando la griglia è ferma ma pulsa un nodo speciale o armato;
+   * - `'idle'`: 0 fps (rAF spento) a griglia ferma o con overlay carte aperto; risveglio istantaneo al tocco.
+   */
+  function getFramePolicy(gameNow = lastGameNow) {
+    const isBusy =
+      pendingCascade !== null ||
+      awaitingSettleCheck ||
+      modes.isTransitionPending() ||
+      dragPointerId !== null ||
+      state.activeChain.length > 0 ||
+      state.effects.length > 0 ||
+      state.beamFlashes.length > 0 ||
+      state.shake !== null ||
+      state.hitstop !== null ||
+      state.milestone !== null ||
+      state.statusBanner !== null ||
+      (state.lastShuffleAt !== null && gameNow - state.lastShuffleAt < 950) ||
+      board.hasActiveAnimations(gameNow);
+
+    if (isBusy) {
+      activeUntilGameNow = Math.max(activeUntilGameNow, gameNow + IDLE_COOLDOWN_MS);
+      return 'active';
+    }
+
+    if (gameNow < activeUntilGameNow) {
+      return 'active';
+    }
+
+    if (state.pendingCardChoices !== null) {
+      return 'idle';
+    }
+
+    if (state.armedNodeId !== null || board.countSpecial() > 0) {
+      return 'idle-ambient';
+    }
+
+    return 'idle';
   }
 
   // ---------- Helpers per Link Lab ----------
@@ -731,23 +786,26 @@ export function createLinkClearEngine({
     if (resetBoard) {
       start(modeId, 0);
     }
+    host.wake?.();
   }
 
-  function forceShuffle(now = lastGameNow) {
+  function forceShuffle(now = null) {
     if (pendingCascade || modes.isTransitionPending() || state.pendingCardChoices !== null) return;
+    const eventNow = wakeNow(now);
     clearInteraction();
     state.armedNodeId = null;
-    board.shufflePreservingCounts(now);
-    state.lastShuffleAt = now;
+    board.shufflePreservingCounts(eventNow);
+    state.lastShuffleAt = eventNow;
     telemetry.shufflesCount += 1;
     audio.playUiTick?.(false);
   }
 
   function debugSpawnSpecial(kind) {
     if (pendingCascade || modes.isTransitionPending()) return null;
-    const spawned = board.spawnSpecialNode(kind, lastGameNow);
+    const eventNow = wakeNow();
+    const spawned = board.spawnSpecialNode(kind, eventNow);
     if (spawned) {
-      cards.applySpecialSpawnVisual(spawned, lastGameNow);
+      cards.applySpecialSpawnVisual(spawned, eventNow);
       audio.playUiTick?.(true);
     }
     return spawned;
@@ -755,6 +813,7 @@ export function createLinkClearEngine({
 
   function debugTriggerCardOffer() {
     if (cfg.noRefill || pendingCascade || state.pendingCardChoices !== null) return;
+    wakeNow();
     const offer = cards.drawCardOffer();
     if (offer.length > 0) {
       cards.notifyCardOffer(offer);
@@ -769,6 +828,7 @@ export function createLinkClearEngine({
     },
     start,
     update,
+    getFramePolicy,
     onPause: clearInteraction,
     resetToMenu,
     handlePointerDown,

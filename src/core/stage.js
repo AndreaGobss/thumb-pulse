@@ -12,12 +12,58 @@ function clamp(value, min, max) {
  * - disegna gli effetti visivi condivisi (`effects`) e infine l'HUD (`hud`) sopra tutto.
  */
 export function createStage(canvas, { effects, hud }) {
-  const ctx = canvas.getContext('2d');
+  // alpha: false evita al compositor mobile di fare alpha-blending full-screen a 120Hz
+  const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
 
   let width = 1;
   let height = 1;
   let dpr = 1;
   let safeAreaTop = 0;
+
+  // Cache offscreen dello sfondo statico: evita di ricreare un radialGradient full-screen ogni frame
+  let bgCacheCanvas = null;
+  let bgCacheValid = false;
+
+  function renderBackgroundTo(targetCtx) {
+    targetCtx.fillStyle = CONFIG.colors.background;
+    targetCtx.fillRect(0, 0, width, height);
+
+    // Leggero glow radiale centrato sulla comfort zone per dare profondità
+    const glowY = height * ((CONFIG.comfortZone.top + CONFIG.comfortZone.bottom) / 2);
+    const gradient = targetCtx.createRadialGradient(
+      width * 0.5,
+      glowY,
+      10,
+      width * 0.5,
+      glowY,
+      Math.max(width, height) * 0.65
+    );
+    gradient.addColorStop(0, CONFIG.colors.backgroundGlow);
+    gradient.addColorStop(1, 'rgba(11, 14, 23, 0)');
+    targetCtx.fillStyle = gradient;
+    targetCtx.fillRect(0, 0, width, height);
+  }
+
+  function rebuildBackgroundCache() {
+    bgCacheValid = false;
+    if (typeof document === 'undefined') {
+      return;
+    }
+    if (!bgCacheCanvas) {
+      bgCacheCanvas = document.createElement('canvas');
+    }
+    const physW = Math.max(1, Math.round(width * dpr));
+    const physH = Math.max(1, Math.round(height * dpr));
+    bgCacheCanvas.width = physW;
+    bgCacheCanvas.height = physH;
+    const bgCtx = bgCacheCanvas.getContext('2d', { alpha: false }) || bgCacheCanvas.getContext('2d');
+    if (!bgCtx) {
+      return;
+    }
+    bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    renderBackgroundTo(bgCtx);
+    bgCacheValid = true;
+  }
 
   function resetVisuals() {
     effects.resetVisuals();
@@ -36,6 +82,7 @@ export function createStage(canvas, { effects, hud }) {
 
     // Imposta trasformazione assoluta (mai cumulativa come ctx.scale)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    rebuildBackgroundCache();
   }
 
   function getMetrics() {
@@ -48,23 +95,11 @@ export function createStage(canvas, { effects, hud }) {
   }
 
   function drawBackground() {
-    ctx.fillStyle = CONFIG.colors.background;
-    ctx.fillRect(0, 0, width, height);
-
-    // Leggero glow radiale centrato sulla comfort zone per dare profondità
-    const glowY = height * ((CONFIG.comfortZone.top + CONFIG.comfortZone.bottom) / 2);
-    const gradient = ctx.createRadialGradient(
-      width * 0.5,
-      glowY,
-      10,
-      width * 0.5,
-      glowY,
-      Math.max(width, height) * 0.65
-    );
-    gradient.addColorStop(0, CONFIG.colors.backgroundGlow);
-    gradient.addColorStop(1, 'rgba(11, 14, 23, 0)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, width, height);
+    if (bgCacheValid && bgCacheCanvas) {
+      ctx.drawImage(bgCacheCanvas, 0, 0, width, height);
+      return;
+    }
+    renderBackgroundTo(ctx);
   }
 
   function render(state, now, dtSeconds = 0, gameRenderer = null) {

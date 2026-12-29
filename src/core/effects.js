@@ -38,6 +38,8 @@ function getFlashColor(grade) {
  */
 export function createEffects() {
   let comboGlowLevel = 0; // 0..1, interpolato per evitare accensioni/spegnimenti bruschi
+  let cachedComboGrad = { ctx: null, key: '', grad: null };
+  let cachedDamageGrad = { ctx: null, key: '', grad: null };
 
   function resetVisuals() {
     comboGlowLevel = 0;
@@ -536,18 +538,23 @@ export function createEffects() {
       state.modeId === 'hardcore'
         ? CONFIG.colors.comboGlowHardcoreRgb || CONFIG.colors.comboGlowRgb
         : CONFIG.colors.comboGlowRgb;
-    const innerRadius = Math.min(width, height) * g.innerRadiusRatio;
-    const outerRadius = Math.hypot(width, height) / 2;
-    const gradient = ctx.createRadialGradient(
-      width / 2,
-      height / 2,
-      innerRadius,
-      width / 2,
-      height / 2,
-      outerRadius
-    );
-    gradient.addColorStop(0, `rgba(${rgb}, 0)`);
-    gradient.addColorStop(1, `rgba(${rgb}, 1)`);
+    const gradKey = `${width}|${height}|${rgb}|${g.innerRadiusRatio}`;
+    let gradient = cachedComboGrad.grad;
+    if (cachedComboGrad.ctx !== ctx || cachedComboGrad.key !== gradKey || !gradient) {
+      const innerRadius = Math.min(width, height) * g.innerRadiusRatio;
+      const outerRadius = Math.hypot(width, height) / 2;
+      gradient = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        innerRadius,
+        width / 2,
+        height / 2,
+        outerRadius
+      );
+      gradient.addColorStop(0, `rgba(${rgb}, 0)`);
+      gradient.addColorStop(1, `rgba(${rgb}, 1)`);
+      cachedComboGrad = { ctx, key: gradKey, grad: gradient };
+    }
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -662,18 +669,23 @@ export function createEffects() {
     const peakAlpha = state.modeId === 'hardcore' ? 0.28 : 0.22;
     const alpha = (1 - age / dur) * peakAlpha;
     const rgb = CONFIG.colors.damageFlashRgb;
-    const innerRadius = Math.min(width, height) * 0.42;
-    const outerRadius = Math.hypot(width, height) / 2;
-    const gradient = ctx.createRadialGradient(
-      width / 2,
-      height / 2,
-      innerRadius,
-      width / 2,
-      height / 2,
-      outerRadius
-    );
-    gradient.addColorStop(0, `rgba(${rgb}, 0)`);
-    gradient.addColorStop(1, `rgba(${rgb}, 1)`);
+    const gradKey = `${width}|${height}|${rgb}`;
+    let gradient = cachedDamageGrad.grad;
+    if (cachedDamageGrad.ctx !== ctx || cachedDamageGrad.key !== gradKey || !gradient) {
+      const innerRadius = Math.min(width, height) * 0.42;
+      const outerRadius = Math.hypot(width, height) / 2;
+      gradient = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        innerRadius,
+        width / 2,
+        height / 2,
+        outerRadius
+      );
+      gradient.addColorStop(0, `rgba(${rgb}, 0)`);
+      gradient.addColorStop(1, `rgba(${rgb}, 1)`);
+      cachedDamageGrad = { ctx, key: gradKey, grad: gradient };
+    }
 
     ctx.save();
     ctx.globalAlpha = alpha;

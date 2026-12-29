@@ -78,6 +78,7 @@ body {
 }
 
 /* Bottoni icona (Pausa in-game e Impostazioni nel menu) */
+/* Niente backdrop-filter qui: su mobile sopra un canvas a 120Hz forza un readback GPU a ogni frame */
 .icon-btn {
   pointer-events: auto;
   width: 44px;
@@ -87,10 +88,8 @@ body {
   justify-content: center;
   border: 1px solid var(--ui-border);
   border-radius: 50%;
-  background: var(--pause-bg);
+  background: rgba(15, 20, 34, 0.82);
   color: var(--pause-icon);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   cursor: pointer;
   touch-action: manipulation;
   transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease;
