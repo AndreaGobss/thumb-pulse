@@ -214,26 +214,117 @@ body {
   max-width: 420px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   padding-bottom: 6px;
+}
+
+.game-family-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.family-card {
+  border-radius: 20px;
+  border: 1.5px solid var(--ui-border);
+  background: var(--ui-surface);
+  overflow: hidden;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+
+.family-card.is-active {
+  border-color: rgba(56, 189, 248, 0.42);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.family-card.is-coming-soon {
+  opacity: 0.56;
+}
+
+.family-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.family-header:disabled {
+  cursor: default;
+}
+
+.family-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.family-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.family-name {
+  font-size: 1.12rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+.family-desc {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.family-chevron {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  transition: transform 0.18s ease, color 0.18s ease;
+}
+
+.family-card.is-expanded .family-chevron {
+  transform: rotate(180deg);
+  color: var(--text-primary);
+}
+
+.family-body {
+  padding: 0 12px 12px;
+}
+
+.mode-pill-compact {
+  padding: 2px 8px;
+  font-size: 0.66rem;
+}
+
+.mode-pill-soon {
+  color: var(--text-secondary);
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 .mode-selector {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 10px;
 }
 
 .mode-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
-  min-height: 112px;
-  padding: 14px;
-  border-radius: 18px;
+  gap: 6px;
+  min-height: 92px;
+  padding: 12px;
+  border-radius: 14px;
   border: 1.5px solid var(--ui-border);
-  background: var(--ui-surface);
+  background: rgba(255, 255, 255, 0.035);
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
@@ -243,7 +334,7 @@ body {
 
 .mode-card-full {
   grid-column: 1 / -1;
-  min-height: 86px;
+  min-height: 74px;
 }
 
 .mode-card:active {

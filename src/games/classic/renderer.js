@@ -1,4 +1,4 @@
-import { CONFIG } from './config.js';
+import { CONFIG } from '../../config.js';
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -41,70 +41,24 @@ function lerpHexColor(hexA, hexB, t) {
 }
 
 /**
- * Renderer Canvas 2D con gestione esplicita di devicePixelRatio (DPR).
- * Tutte le coordinate di disegno sono espresse in pixel CSS logici;
- * il buffer interno viene scalato con ctx.setTransform(dpr, 0, 0, dpr, 0, 0).
+ * World renderer dedicato alla modalità Classic (Zen / Arcade / Hardcore).
+ * Disegna comfort zone, collegamenti double-tap, archi burst e tutti i target
+ * dentro il contesto già configurato dallo stage condiviso (`core/stage.js`).
  */
-export function createRenderer(canvas, { effects, hud }) {
-  const ctx = canvas.getContext('2d');
-
-  let width = 1;
-  let height = 1;
-  let dpr = 1;
-  let safeAreaTop = 0;
-
-  function getTargetRadius() {
+export function createClassicRenderer() {
+  function getTargetRadius(width) {
     const { radiusRatio, minRadiusPx, maxRadiusPx } = CONFIG.target;
     return clamp(width * radiusRatio, minRadiusPx, maxRadiusPx);
   }
 
-  function resetVisuals() {
-    effects.resetVisuals();
-    hud.resetVisuals();
-  }
-
-  function resize(cssWidth, cssHeight, nextDpr, nextSafeAreaTop = 0) {
-    width = Math.max(1, cssWidth);
-    height = Math.max(1, cssHeight);
-    dpr = clamp(nextDpr || 1, 1, CONFIG.render.maxDpr);
-    safeAreaTop = Math.max(0, nextSafeAreaTop);
-
-    // Dimensiona il backing store in pixel fisici per nitidezza nativa
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-
-    // Imposta trasformazione assoluta (mai cumulativa come ctx.scale)
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-
-  function toPixelPos(target) {
+  function toPixelPos(target, width, height) {
     return {
       x: target.nx * width,
       y: target.ny * height,
     };
   }
 
-  function drawBackground() {
-    ctx.fillStyle = CONFIG.colors.background;
-    ctx.fillRect(0, 0, width, height);
-
-    // Leggero glow radiale centrato sulla comfort zone per dare profondità
-    const glowY = height * ((CONFIG.comfortZone.top + CONFIG.comfortZone.bottom) / 2);
-    const gradient = ctx.createRadialGradient(
-      width * 0.5,
-      glowY,
-      10,
-      width * 0.5,
-      glowY,
-      Math.max(width, height) * 0.65
-    );
-    gradient.addColorStop(0, CONFIG.colors.backgroundGlow);
-    gradient.addColorStop(1, 'rgba(11, 14, 23, 0)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  function drawComfortZoneGuide() {
+  function drawComfortZoneGuide(ctx, width, height) {
     if (!CONFIG.render.showComfortZoneGuide) {
       return;
     }
@@ -130,7 +84,7 @@ export function createRenderer(canvas, { effects, hud }) {
     ctx.restore();
   }
 
-  function drawDoubleLinks(targets) {
+  function drawDoubleLinks(ctx, width, height, targets) {
     const pairs = new Map();
 
     for (const target of targets) {
@@ -154,8 +108,8 @@ export function createRenderer(canvas, { effects, hud }) {
         continue;
       }
       const [a, b] = pair;
-      const posA = toPixelPos(a);
-      const posB = toPixelPos(b);
+      const posA = toPixelPos(a, width, height);
+      const posB = toPixelPos(b, width, height);
       const isAnyArmed = a.status === 'armed' || b.status === 'armed';
       const baseColor = isAnyArmed ? CONFIG.colors.armedStroke : CONFIG.colors.doubleStroke;
 
@@ -205,7 +159,7 @@ export function createRenderer(canvas, { effects, hud }) {
    * Traccia una curva morbida passante per i punti (x, y) mediante interpolazione
    * quadratica sui punti medi: rende l'arco burst fluido senza spezzature.
    */
-  function traceSmoothArcPath(points) {
+  function traceSmoothArcPath(ctx, points) {
     ctx.beginPath();
     ctx.moveTo(points[0].x, points[0].y);
     if (points.length === 2) {
@@ -225,7 +179,7 @@ export function createRenderer(canvas, { effects, hud }) {
    * Traccia la silhouette di un nodo burst nello spazio locale (centrato in 0,0, orientato lungo +X).
    * Supporta cerchio standard, cerchio concavo sul retro (mezzaluna direzionale) e goccia/cometa.
    */
-  function traceLocalBurstShape(radius, shape, concaveDepth, concaveSmooth) {
+  function traceLocalBurstShape(ctx, radius, shape, concaveDepth, concaveSmooth) {
     ctx.beginPath();
     if (shape === 'concave' && concaveDepth > 0.01) {
       const d = clamp(concaveDepth, 0, 0.82);
@@ -295,7 +249,7 @@ export function createRenderer(canvas, { effects, hud }) {
    * Disegna la traccia dell'arco di collegamento dietro i nodi burst attivi
    * con flusso luminoso direzionale e micro-chevron animati dallo Start verso la coda.
    */
-  function drawBurstArcs(targets, now) {
+  function drawBurstArcs(ctx, width, height, targets, now) {
     const chains = new Map();
 
     for (const target of targets) {
@@ -329,7 +283,7 @@ export function createRenderer(canvas, { effects, hud }) {
         continue;
       }
       nodes.sort((a, bNode) => a.chainIndex - bNode.chainIndex);
-      const pts = nodes.map(toPixelPos);
+      const pts = nodes.map((node) => toPixelPos(node, width, height));
       const first = pts[0];
       const last = pts[pts.length - 1];
       const alpha = clamp((now - nodes[0].spawnTime) / 120, 0, 1);
@@ -367,7 +321,7 @@ export function createRenderer(canvas, { effects, hud }) {
         const grad = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
         grad.addColorStop(0, rgba(headColor, 0.72));
         grad.addColorStop(1, rgba(tailColor, 0.28));
-        traceSmoothArcPath(pts);
+        traceSmoothArcPath(ctx, pts);
         ctx.save();
         ctx.strokeStyle = grad;
         ctx.lineWidth = Math.max(2, trackW * 0.65);
@@ -380,7 +334,7 @@ export function createRenderer(canvas, { effects, hud }) {
         const grad = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
         grad.addColorStop(0, rgba(headColor, 0.38));
         grad.addColorStop(1, rgba(tailColor, 0.18));
-        traceSmoothArcPath(pts);
+        traceSmoothArcPath(ctx, pts);
         ctx.strokeStyle = grad;
         ctx.lineWidth = trackW;
         ctx.stroke();
@@ -388,7 +342,7 @@ export function createRenderer(canvas, { effects, hud }) {
         const coreGrad = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
         coreGrad.addColorStop(0, rgba(headColor, 0.7));
         coreGrad.addColorStop(1, rgba(tailColor, 0.34));
-        traceSmoothArcPath(pts);
+        traceSmoothArcPath(ctx, pts);
         ctx.strokeStyle = coreGrad;
         ctx.lineWidth = Math.max(1.5, trackW * 0.32);
         ctx.stroke();
@@ -449,6 +403,12 @@ export function createRenderer(canvas, { effects, hud }) {
   }
 
   function getTargetPalette(target, isBurstHead = false) {
+    if (!target) {
+      return {
+        fill: CONFIG.colors.leftFill,
+        stroke: CONFIG.colors.leftStroke,
+      };
+    }
     if (target.status === 'armed') {
       return {
         fill: CONFIG.colors.armedFill,
@@ -497,7 +457,7 @@ export function createRenderer(canvas, { effects, hud }) {
     };
   }
 
-  function drawApproachRing(x, y, radius, progress, strokeColor, isArmed, alphaMul = 1) {
+  function drawApproachRing(ctx, x, y, radius, progress, strokeColor, isArmed, alphaMul = 1) {
     const st = CONFIG.target.style || {};
     const approachLineWidth = CONFIG.target.approachRingLineWidth;
 
@@ -552,7 +512,7 @@ export function createRenderer(canvas, { effects, hud }) {
     ctx.restore();
   }
 
-  function drawCircleFill(x, y, radius, color, fillAlphaOverride = null) {
+  function drawCircleFill(ctx, x, y, radius, color, fillAlphaOverride = null) {
     const st = CONFIG.target.style || {};
     const fillAlpha = fillAlphaOverride !== null ? fillAlphaOverride : (st.fillAlpha ?? 0.22);
     if (fillAlpha <= 0.005) {
@@ -587,7 +547,7 @@ export function createRenderer(canvas, { effects, hud }) {
     ctx.fill();
   }
 
-  function drawCore(x, y, color) {
+  function drawCore(ctx, x, y, color) {
     const st = CONFIG.target.style || {};
     const coreStyle = st.coreStyle || 'dot';
     const sz = st.coreSizePx ?? 4.5;
@@ -622,7 +582,7 @@ export function createRenderer(canvas, { effects, hud }) {
    * Disegna l'icona direzionale degli swipe (supporta minimal-chevron, detached-arc e classic)
    * più la micro-traccia live mentre il pollice sta eseguendo il flick.
    */
-  function drawSwipeIndicator(x, y, target, radius, palette) {
+  function drawSwipeIndicator(ctx, x, y, target, radius, palette) {
     const swipeStyle = CONFIG.target.style?.swipeStyle || 'classic';
 
     ctx.save();
@@ -738,8 +698,8 @@ export function createRenderer(canvas, { effects, hud }) {
    * Disegna un singolo nodo burst-arc: Start prominente con freccia di lancio (`launch-arrow`),
    * nodi successivi con forma concava orientata lungo la tangente dell'arco in spazio pixel.
    */
-  function drawBurstTarget(target, now, baseRadius, isBurstHead) {
-    const { x, y } = toPixelPos(target);
+  function drawBurstTarget(ctx, width, height, target, now, baseRadius, isBurstHead) {
+    const { x, y } = toPixelPos(target, width, height);
     const st = CONFIG.target.style || {};
     const b = CONFIG.burst;
     const radius = getBurstNodeRadius(target, baseRadius);
@@ -774,9 +734,9 @@ export function createRenderer(canvas, { effects, hud }) {
 
     // 1. Anello di approccio (pieno sul nodo attivo, discreto sulla coda quando entra nel proprio approachTimeMs)
     if (isBurstHead) {
-      drawApproachRing(x, y, radius, progress, color, false, baseAlpha);
+      drawApproachRing(ctx, x, y, radius, progress, color, false, baseAlpha);
     } else if (remainingMs <= approachMs) {
-      drawApproachRing(x, y, radius, progress, color, false, alpha * 0.42);
+      drawApproachRing(ctx, x, y, radius, progress, color, false, alpha * 0.42);
     }
 
     ctx.save();
@@ -791,6 +751,7 @@ export function createRenderer(canvas, { effects, hud }) {
       ctx.strokeStyle = rgba(color, 0.55);
       ctx.lineWidth = 2.2;
       traceLocalBurstShape(
+        ctx,
         radius * (b.activeHaloScale || 1.2) * pulse,
         shape,
         concaveDepth,
@@ -815,7 +776,7 @@ export function createRenderer(canvas, { effects, hud }) {
       ctx.save();
       ctx.shadowColor = rgba(color, Math.min(1, glowAlpha * (isBurstHead ? 1.15 : 0.8)));
       ctx.shadowBlur = glowBlur;
-      traceLocalBurstShape(radius, shape, concaveDepth, concaveSmooth);
+      traceLocalBurstShape(ctx, radius, shape, concaveDepth, concaveSmooth);
       ctx.strokeStyle = rgba(color, Math.min(1, glowAlpha + 0.35));
       ctx.lineWidth = CONFIG.target.targetBorderWidth;
       ctx.stroke();
@@ -828,7 +789,7 @@ export function createRenderer(canvas, { effects, hud }) {
       const fillStyle = st.fillStyle || 'radial-rim';
       const aFill = Math.min(0.65, fillAlphaBase * (isBurstHead ? 1.25 : 1.0));
       ctx.save();
-      traceLocalBurstShape(radius, shape, concaveDepth, concaveSmooth);
+      traceLocalBurstShape(ctx, radius, shape, concaveDepth, concaveSmooth);
 
       if (fillStyle === 'flat') {
         ctx.fillStyle = rgba(color, aFill);
@@ -864,7 +825,7 @@ export function createRenderer(canvas, { effects, hud }) {
     }
 
     // 4. Bordo esterno nitido
-    traceLocalBurstShape(radius, shape, concaveDepth, concaveSmooth);
+    traceLocalBurstShape(ctx, radius, shape, concaveDepth, concaveSmooth);
     ctx.lineWidth = isBurstHead
       ? CONFIG.target.targetBorderWidth + 0.6
       : CONFIG.target.targetBorderWidth;
@@ -874,6 +835,7 @@ export function createRenderer(canvas, { effects, hud }) {
     // Bordo interno hairline opzionale
     if (st.innerRing) {
       traceLocalBurstShape(
+        ctx,
         radius * (st.innerRingRatio ?? 0.76),
         shape,
         concaveDepth * 0.85,
@@ -939,13 +901,13 @@ export function createRenderer(canvas, { effects, hud }) {
     ctx.restore();
   }
 
-  function drawTarget(target, now, baseRadius, burstHeadIds) {
+  function drawTarget(ctx, width, height, target, now, baseRadius, burstHeadIds) {
     if (target.type === 'burst') {
-      drawBurstTarget(target, now, baseRadius, burstHeadIds.has(target.id));
+      drawBurstTarget(ctx, width, height, target, now, baseRadius, burstHeadIds.has(target.id));
       return;
     }
 
-    const { x, y } = toPixelPos(target);
+    const { x, y } = toPixelPos(target, width, height);
     const radius = baseRadius;
     const palette = getTargetPalette(target, false);
     const st = CONFIG.target.style || {};
@@ -960,7 +922,7 @@ export function createRenderer(canvas, { effects, hud }) {
     const alpha = clamp(ageMs / 120, 0, 1);
 
     // 1. Anello di approccio (o halo armato su double-tap)
-    drawApproachRing(x, y, radius, progress, palette.stroke, target.status === 'armed', alpha);
+    drawApproachRing(ctx, x, y, radius, progress, palette.stroke, target.status === 'armed', alpha);
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -983,6 +945,7 @@ export function createRenderer(canvas, { effects, hud }) {
     // 3. Riempimento del corpo
     const trackingBoost = target.type === 'swipe' && target.status === 'tracking' ? 1.45 : 1;
     drawCircleFill(
+      ctx,
       x,
       y,
       radius,
@@ -1042,71 +1005,49 @@ export function createRenderer(canvas, { effects, hud }) {
 
     // 5. Indicatore centrale: chevron per swipe, nucleo configurabile per tap/double
     if (target.type === 'swipe') {
-      drawSwipeIndicator(x, y, target, radius, palette);
+      drawSwipeIndicator(ctx, x, y, target, radius, palette);
     } else {
-      drawCore(x, y, palette.stroke);
+      drawCore(ctx, x, y, palette.stroke);
     }
 
     ctx.restore();
   }
 
-  function render(state, now, dtSeconds = 0) {
-    // Riallinea sempre la matrice DPR per sicurezza
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  function renderWorld(ctx, metrics, state, visualNow) {
+    const { width, height } = metrics;
+    const radius = getTargetRadius(width);
 
-    const radius = getTargetRadius();
-    const clampedDt = clamp(dtSeconds, 0, CONFIG.loop.maxDtSeconds);
-    const visualNow = effects.getVisualNow(state, now);
-    const effectNow = CONFIG.juice.hitstop?.freezeImpactEffects ? visualNow : now;
+    drawComfortZoneGuide(ctx, width, height);
 
-    // Sfondo, glow e pulse perimetrale restano fermi: solo il mondo di gioco trema
-    drawBackground();
-    effects.drawComboGlow(ctx, width, height, state, now, clampedDt);
-    effects.drawMilestoneBorderPulse(ctx, width, height, state, now);
-    effects.drawDamageFlash(ctx, width, height, state, now);
-
-    const shake = effects.getShakeOffset(state, now);
-    ctx.save();
-    ctx.translate(shake.x, shake.y);
-
-    drawComfortZoneGuide();
-
-    if (state.phase !== 'menu') {
-      const burstHeadIds = getBurstHeadIds(state.targets);
-      drawDoubleLinks(state.targets);
-      drawBurstArcs(state.targets, visualNow);
-
-      // Disegna prima i nodi non-head e poi i nodi attivi burst così il nodo da colpire resta sempre sopra
-      for (const target of state.targets) {
-        if (!burstHeadIds.has(target.id)) {
-          drawTarget(target, visualNow, radius, burstHeadIds);
-        }
-      }
-      for (const target of state.targets) {
-        if (burstHeadIds.has(target.id)) {
-          drawTarget(target, visualNow, radius, burstHeadIds);
-        }
-      }
-
-      effects.drawEffects(ctx, width, height, state.effects, effectNow, radius, getTargetPalette);
+    if (state.phase === 'menu') {
+      return;
     }
 
-    ctx.restore();
+    const targets = state.targets || [];
+    const burstHeadIds = getBurstHeadIds(targets);
+    drawDoubleLinks(ctx, width, height, targets);
+    drawBurstArcs(ctx, width, height, targets, visualNow);
 
-    hud.drawHud(ctx, width, safeAreaTop, state, now, clampedDt);
+    // Disegna prima i nodi non-head e poi i nodi attivi burst così il nodo da colpire resta sempre sopra
+    for (const target of targets) {
+      if (!burstHeadIds.has(target.id)) {
+        drawTarget(ctx, width, height, target, visualNow, radius, burstHeadIds);
+      }
+    }
+    for (const target of targets) {
+      if (burstHeadIds.has(target.id)) {
+        drawTarget(ctx, width, height, target, visualNow, radius, burstHeadIds);
+      }
+    }
   }
 
   return {
-    resize,
-    render,
-    resetVisuals,
-    getMetrics() {
-      return {
-        width,
-        height,
-        dpr,
-        targetRadius: getTargetRadius(),
-      };
+    getTargetRadius,
+    getTargetPalette,
+    getEffectRadius(metrics) {
+      return getTargetRadius(metrics.width);
     },
+    getEffectPalette: getTargetPalette,
+    renderWorld,
   };
 }

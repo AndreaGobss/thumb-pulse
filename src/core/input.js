@@ -2,7 +2,7 @@
  * Gestione multi-touch reale tramite Pointer Events e pointerId.
  *
  * Coordinate:
- * Il renderer applica ctx.setTransform(dpr, 0, 0, dpr, 0, 0), quindi tutto il mondo
+ * Lo stage applica ctx.setTransform(dpr, 0, 0, dpr, 0, 0), quindi tutto il mondo
  * di gioco e il disegno lavorano in pixel CSS logici.
  * La conversione clientX/clientY -> (x, y) sottrae rect.left/rect.top senza moltiplicare
  * per dpr, mantenendo allineamento 1:1 con il canvas anche dopo resize o safe-area.
@@ -32,7 +32,7 @@ export function createInput(canvas, { onPointerDown, onPointerMove, onPointerUp 
     }
 
     const { x, y } = toLogicalCoords(event);
-    // Clock unico condiviso con game-loop per timing e tolleranza double-tap
+    // Clock unico condiviso con session.js per timing e tolleranza double-tap
     const time = performance.now();
 
     const pointer = {

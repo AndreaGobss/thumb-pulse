@@ -1,4 +1,4 @@
-import { CONFIG } from './config.js';
+import { CONFIG } from '../config.js';
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -883,8 +883,13 @@ export function createEffects() {
         const pop = CONFIG.juice.pop;
         const bump =
           pop.amplitude * Math.exp(-pop.damping * t) * Math.sin(t * Math.PI * 2 * pop.cycles);
-        const palette = getTargetPalette(fx.snapshot);
-        let popRadius = radius;
+        const palette =
+          fx.snapshot?.fill && fx.snapshot?.stroke
+            ? { fill: fx.snapshot.fill, stroke: fx.snapshot.stroke }
+            : getTargetPalette
+              ? getTargetPalette(fx.snapshot)
+              : { fill: 'rgba(255, 255, 255, 0.22)', stroke: '#f8fafc' };
+        let popRadius = fx.snapshot?.radius ?? radius;
         if (fx.snapshot?.type === 'burst') {
           const b = CONFIG.burst;
           if (fx.snapshot.chainIndex === 0) {

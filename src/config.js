@@ -11,6 +11,7 @@
 export const MODES = {
   zen: {
     id: 'zen',
+    game: 'classic',
     label: 'Zen',
     subtitle: 'Per paponi gay · Nessun game over',
     hasGameOver: false,
@@ -65,6 +66,7 @@ export const MODES = {
 
   arcade: {
     id: 'arcade',
+    game: 'classic',
     label: 'Arcade',
     subtitle: 'Swishhh · Difficoltà a onde',
     hasGameOver: true,
@@ -90,9 +92,9 @@ export const MODES = {
       minLoss: 0,
     },
     timing: {
-      approachTimeMs: 640, // durata iniziale anello di approccio (accelerata dalle onde)
-      spawnIntervalMs: 760, // cadenza iniziale di spawn (accelerata dalle onde)
-      initialDelayMs: 650, // attesa prima del primo target a inizio partita (ms)
+      approachTimeMs: 600, // durata iniziale anello di approccio (accelerata dalle onde)
+      spawnIntervalMs: 720, // cadenza iniziale di spawn (accelerata dalle onde)
+      initialDelayMs: 610, // attesa prima del primo target a inizio partita (ms)
       perfectWindowMs: 70, // tolleranza ±ms per PERFECT
       goodWindowMs: 185, // tolleranza ±ms per GOOD
       missWindowMs: 235, // ritardo massimo oltre hitTime prima del MISS (ms)
@@ -131,7 +133,7 @@ export const MODES = {
     // Progressione a onde (ciclo = buildUpDurationMs + breatherDurationMs, funzione pura di gameTimeMs)
     waves: {
       enabled: true,
-      buildUpDurationMs: 16000,
+      buildUpDurationMs: 9000,
       // Allungamento progressivo del build-up onda dopo onda (step fisso, moltiplicatore o entrambi):
       // durata(k) = min(maxBuildUpDurationMs, buildUpDurationMs * waveBuildUpMultiplier^k + k * waveBuildUpStepMs)
       waveBuildUpStepMs: 1000, // incremento fisso per onda in ms (0 per usare solo il moltiplicatore)
@@ -139,11 +141,11 @@ export const MODES = {
       maxBuildUpDurationMs: 36000, // tetto massimo del build-up per evitare onde infinite
       breatherDurationMs: 3000,
       // Accelerazione progressiva dentro il build-up della singola onda
-      intraWaveIntervalDeltaMs: -100,
-      intraWaveApproachDeltaMs: -50,
+      intraWaveIntervalDeltaMs: -120,
+      intraWaveApproachDeltaMs: -80,
       // Incremento base di velocità a ogni nuova onda
-      waveIntervalStepMs: -60,
-      waveApproachStepMs: -40,
+      waveIntervalStepMs: -80,
+      waveApproachStepMs: -50,
       // Limiti minimi per restare sempre leggibile e giocabile su mobile
       minSpawnIntervalMs: 350,
       minApproachTimeMs: 380,
@@ -167,6 +169,7 @@ export const MODES = {
 
   hardcore: {
     id: 'hardcore',
+    game: 'classic',
     label: 'Hardcore',
     subtitle: 'Nessuna tregua',
     hasGameOver: true,

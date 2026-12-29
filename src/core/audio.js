@@ -1,4 +1,4 @@
-import { CONFIG } from './config.js';
+import { CONFIG } from '../config.js';
 
 const SILENT_FLOOR = 0.0001; // gli exponentialRamp non accettano 0
 

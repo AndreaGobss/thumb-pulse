@@ -1,4 +1,4 @@
-import { CONFIG, MODES } from './config.js';
+import { CONFIG, MODES } from '../../config.js';
 
 function randomRange(min, max) {
   return min + Math.random() * (max - min);

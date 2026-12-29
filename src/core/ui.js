@@ -1,8 +1,9 @@
-import { CONFIG, MODES } from './config.js';
+import { CONFIG, MODES } from '../config.js';
 
 /**
  * Gestione centralizzata degli overlay HTML/CSS sopra al canvas:
- * Menu iniziale, bottone Pausa, micro-countdown al Resume, Pausa/Impostazioni e Game Over.
+ * Menu iniziale (card espandibili per famiglia di gioco), bottone Pausa,
+ * micro-countdown al Resume, Pausa/Impostazioni e Game Over.
  */
 export function createUI({
   initialSettings,
@@ -23,6 +24,9 @@ export function createUI({
 
     menuOverlay: document.getElementById('menu-overlay'),
     menuSettingsBtn: document.getElementById('menu-settings-btn'),
+    familyCards: Array.from(document.querySelectorAll('.family-card[data-family]')),
+    familyToggles: Array.from(document.querySelectorAll('[data-family-toggle]')),
+    classicActiveModeBadge: document.getElementById('family-badge-classic'),
     modeButtons: Array.from(document.querySelectorAll('.mode-card[data-mode]')),
     modeMetaZen: document.getElementById('mode-meta-zen'),
     modeMetaArcade: document.getElementById('mode-meta-arcade'),
@@ -62,6 +66,7 @@ export function createUI({
   let settings = { ...initialSettings };
   let stats = { ...initialStats };
   let selectedMode = settings.lastMode || CONFIG.storage.defaultMode;
+  let expandedFamily = MODES[selectedMode]?.game || 'classic';
   let menuSettingsOpen = false;
   let lastSnapshot = { phase: 'menu', modeId: selectedMode, resuming: false, resumeStep: 0 };
   let lastCountdownStep = 0;
@@ -102,11 +107,48 @@ export function createUI({
     return `${mins}:${String(secs).padStart(2, '0')}`;
   }
 
+  function getActiveFamily() {
+    return MODES[selectedMode]?.game || 'classic';
+  }
+
+  function renderFamilyAccordion() {
+    const activeFamily = getActiveFamily();
+
+    for (const card of el.familyCards) {
+      const familyId = card.dataset.family;
+      const isExpanded = familyId === expandedFamily;
+      const isActive = familyId === activeFamily;
+      card.classList.toggle('is-expanded', isExpanded);
+      card.classList.toggle('is-active', isActive);
+
+      const toggleBtn = card.querySelector('[data-family-toggle]');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', String(isExpanded));
+      }
+      const body = card.querySelector('.family-body');
+      if (body) {
+        body.hidden = !isExpanded;
+      }
+    }
+
+    if (el.classicActiveModeBadge) {
+      const mode = MODES[selectedMode];
+      if (mode && mode.game === 'classic') {
+        el.classicActiveModeBadge.textContent = mode.label;
+        el.classicActiveModeBadge.dataset.mode = mode.id;
+        el.classicActiveModeBadge.hidden = false;
+      } else {
+        el.classicActiveModeBadge.hidden = true;
+      }
+    }
+  }
+
   function renderModeSelection() {
     for (const btn of el.modeButtons) {
       const isSelected = btn.dataset.mode === selectedMode;
       btn.setAttribute('aria-checked', String(isSelected));
     }
+    renderFamilyAccordion();
   }
 
   function renderMenuStats() {
@@ -221,11 +263,36 @@ export function createUI({
 
   // ---------- binding eventi ----------
 
+  for (const toggleBtn of el.familyToggles) {
+    toggleBtn.addEventListener('click', () => {
+      if (toggleBtn.disabled) return;
+      const familyId = toggleBtn.dataset.familyToggle;
+      if (!familyId) return;
+
+      // Se la famiglia ha modalità registrate e non è quella attiva, attiva la prima (o mantiene l'ultima scelta)
+      const familyModes = Object.values(MODES).filter((m) => (m.game || 'classic') === familyId);
+      if (familyModes.length === 0) return;
+
+      if (getActiveFamily() !== familyId) {
+        selectedMode = familyModes[0].id;
+        expandedFamily = familyId;
+        renderModeSelection();
+        onSelectMode?.(selectedMode);
+        return;
+      }
+
+      // Toggle espansione/chiusura della card famiglia corrente
+      expandedFamily = expandedFamily === familyId ? null : familyId;
+      renderFamilyAccordion();
+    });
+  }
+
   for (const btn of el.modeButtons) {
     btn.addEventListener('click', () => {
       const nextMode = btn.dataset.mode;
       if (!nextMode || !MODES[nextMode]) return;
       selectedMode = nextMode;
+      expandedFamily = MODES[nextMode].game || 'classic';
       renderModeSelection();
       onSelectMode?.(nextMode);
     });
@@ -327,6 +394,7 @@ export function createUI({
       settings = { ...nextSettings };
       if (nextSettings.lastMode && MODES[nextSettings.lastMode]) {
         selectedMode = nextSettings.lastMode;
+        expandedFamily = MODES[selectedMode].game || 'classic';
         renderModeSelection();
       }
       renderSettingsControls();

@@ -1,27 +1,33 @@
-import { CONFIG, MODES } from './config.js';
+import { CONFIG, MODES } from '../../config.js';
+import { createPatternGenerator } from './patterns.js';
+import { createClassicRenderer } from './renderer.js';
 
 /**
- * Game loop principale con macchina a stati (menu | playing | paused | gameover),
- * clock virtuale basato su offset per congelare il tempo in pausa senza sfasamenti al Resume
- * e clamping di dt per proteggere da lag spike.
+ * Engine di gameplay della famiglia Classic (Zen / Arcade / Hardcore).
+ * Gestisce pattern, finestre di timing, tap singoli, double-tap simultanei,
+ * swipe direzionali, catene burst-arc, combo, energia (HP) ed effetti.
  */
-export function createGameLoop({
-  renderer,
-  patternGenerator,
+export function createClassicEngine({
   audio,
   effects,
   initialModeId = CONFIG.storage.defaultMode,
-  initialHapticsEnabled = CONFIG.haptics.enabled,
-  onPhaseChange,
-  onGameOver,
-  onZenSessionEnd,
 }) {
   const initialMode = Object.prototype.hasOwnProperty.call(MODES, initialModeId)
     ? initialModeId
     : CONFIG.storage.defaultMode;
 
+  const patternGenerator = createPatternGenerator(initialMode);
+  const renderer = createClassicRenderer();
+
+  let host = {
+    vibrate() {},
+    getMetrics() {
+      return { width: 1, height: 1, dpr: 1, safeAreaTop: 0 };
+    },
+    triggerGameOver() {},
+  };
+
   const state = {
-    phase: 'menu', // 'menu' | 'playing' | 'paused' | 'gameover'
     modeId: initialMode,
     score: 0,
     combo: 0,
@@ -43,33 +49,12 @@ export function createGameLoop({
     // Timestamp (in gameTimeMs) dell'ultimo colpo riuscito / danno subito
     lastComboAt: null,
     lastDamageAt: null,
-    // Stato del micro-countdown al Resume (mentre il tempo di gioco resta congelato)
-    resuming: false,
-    resumeStep: 0,
   };
-
-  let hapticsEnabled = Boolean(initialHapticsEnabled);
-  let rafId = null;
 
   // Stato runtime per catena burst (conteggi, cap danno Arcade, ultimo nodo colpito) senza mutare i target
   const chainTracker = new Map();
   // Associa un pointerId in trascinamento alla sua catena burst attiva (isolamento da swipe/double)
   const burstPointerLocks = new Map();
-
-  /**
-   * Clock di gioco virtuale (gameTimeMs = performance.now() - clockOffsetMs):
-   * - parte da 0 all'inizio di ogni partita;
-   * - i lag spike clampati sommano lo scarto a clockOffsetMs;
-   * - in pausa il tempo è congelato a frozenGameTime e al Resume sommiamo l'intera durata
-   *   della pausa (incluso l'eventuale countdown) a clockOffsetMs.
-   * In questo modo input.js resta invariato (timbra con performance.now()) e ogni evento
-   * viene convertito con toGameTime(pointer.time) senza mai mutare i timestamp dei target attivi.
-   */
-  let clockOffsetMs = 0;
-  let lastFrameWallMs = 0;
-  let pauseStartedWallMs = null;
-  let frozenGameTime = 0;
-  let countdownStartedWallMs = 0;
   let nextSpawnTime = 0;
 
   function getMode() {
@@ -82,47 +67,6 @@ export function createGameLoop({
       ...CONFIG.burst,
       ...(mode.burst || {}),
     };
-  }
-
-  function toGameTime(wallMs) {
-    return Math.max(0, wallMs - clockOffsetMs);
-  }
-
-  function cancelRaf() {
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  }
-
-  function getSnapshot() {
-    return {
-      phase: state.phase,
-      modeId: state.modeId,
-      score: state.score,
-      combo: state.combo,
-      maxCombo: state.maxCombo,
-      health: state.health,
-      maxHealth: state.maxHealth,
-      wave: state.wave,
-      wavePhase: state.wavePhase,
-      rampProgress: state.rampProgress,
-      isAtCap: state.isAtCap,
-      resuming: state.resuming,
-      resumeStep: state.resumeStep,
-    };
-  }
-
-  function emitPhaseChange() {
-    onPhaseChange?.(getSnapshot());
-  }
-
-  function vibrate(durationMs) {
-    // Feature-check: iOS Safari non espone navigator.vibrate
-    if (!hapticsEnabled || !navigator.vibrate) {
-      return;
-    }
-    navigator.vibrate(durationMs);
   }
 
   function triggerVisualHitstop(now, { isDouble = false, grade = 'good' } = {}) {
@@ -288,31 +232,9 @@ export function createGameLoop({
     return totalDamage;
   }
 
-  function triggerGameOver(gameNow) {
-    cancelRaf();
-    releaseTrackingSwipes();
-    frozenGameTime = gameNow;
-    pauseStartedWallMs = null;
-    state.phase = 'gameover';
-    state.resuming = false;
-    state.resumeStep = 0;
-
-    audio.playGameOver();
-    vibrate(CONFIG.haptics.gameOverDurationMs);
-
-    renderer.render(state, frozenGameTime, 0);
-    onGameOver?.({
-      modeId: state.modeId,
-      score: state.score,
-      maxCombo: state.maxCombo,
-      wave: state.wave,
-      rampProgress: state.rampProgress,
-      isAtCap: state.isAtCap,
-      elapsedMs: gameNow,
-    });
-    emitPhaseChange();
-  }
-
+  /**
+   * Registra uno o più miss. Restituisce `true` se il danno porta al Game Over.
+   */
   function registerMiss(targetsToFail, now) {
     const mode = getMode();
     const ids = new Set(targetsToFail.map((target) => target.id));
@@ -352,7 +274,7 @@ export function createGameLoop({
 
     state.effects.push(...effects.createMissEffects(targetsToFail, now));
 
-    // Gestione energia/HP in Arcade (con cap cumulativo per catena burst)
+    // Gestione energia/HP in Arcade / Hardcore (con cap cumulativo per catena burst)
     let appliedDamage = 0;
     if (mode.hasGameOver && mode.health && state.health !== null) {
       appliedDamage = computeMissDamage(targetsToFail, mode.health);
@@ -371,12 +293,19 @@ export function createGameLoop({
     }
 
     if (mode.hasGameOver && state.health !== null && state.health <= 0) {
-      triggerGameOver(now);
-      return;
+      host.triggerGameOver(now, {
+        score: state.score,
+        maxCombo: state.maxCombo,
+        wave: state.wave,
+        rampProgress: state.rampProgress,
+        isAtCap: state.isAtCap,
+      });
+      return true;
     }
 
     audio.playMiss(state.combo);
-    vibrate(CONFIG.haptics.missDurationMs);
+    host.vibrate(CONFIG.haptics.missDurationMs);
+    return false;
   }
 
   /**
@@ -446,7 +375,7 @@ export function createGameLoop({
 
     checkComboMilestone(prevCombo, eventTime);
 
-    // Recupero graduale energia in Arcade sui colpi puliti
+    // Recupero graduale energia in Arcade / Hardcore sui colpi puliti
     const healthCfg = getMode().health;
     if (healthCfg && state.health !== null) {
       let heal = grade === 'perfect' ? healthCfg.perfectHeal : healthCfg.goodHeal;
@@ -535,9 +464,9 @@ export function createGameLoop({
       if (CONFIG.juice.shake.onBurstComplete) {
         triggerShake(eventTime);
       }
-      vibrate(CONFIG.haptics.burstCompleteDurationMs);
+      host.vibrate(CONFIG.haptics.burstCompleteDurationMs);
     } else {
-      vibrate(CONFIG.haptics.burstNodeDurationMs);
+      host.vibrate(CONFIG.haptics.burstNodeDurationMs);
     }
 
     if (isClosed) {
@@ -547,20 +476,13 @@ export function createGameLoop({
   }
 
   /**
-   * Gestisce un singolo evento pointerdown (già marcato con pointerId e performance.now()).
-   * Ogni pointerdown può colpire al massimo un target.
+   * Gestisce un singolo evento pointerdown (ogni pointerdown può colpire al massimo un target).
    */
-  function handlePointerDown(pointer) {
-    audio.unlock();
-
-    if (state.phase !== 'playing') {
-      return;
-    }
-
-    const eventTime = toGameTime(pointer.time);
+  function handlePointerDown(pointer, eventTime, metrics) {
     const timing = getMode().timing;
     const burstCfg = getBurstConfig();
-    const { width, height, targetRadius } = renderer.getMetrics();
+    const { width, height } = metrics;
+    const targetRadius = renderer.getTargetRadius(width);
     const hitRadius = targetRadius + CONFIG.target.hitSlopPx;
     const hitRadiusSq = hitRadius * hitRadius;
 
@@ -651,7 +573,7 @@ export function createGameLoop({
       state.effects.push(...effects.createHitEffects(bestCandidate, bestGrade, eventTime));
       triggerVisualHitstop(eventTime, { isDouble: false, grade: bestGrade });
       audio.playHit({ kind: 'tap', grade: bestGrade, combo: state.combo });
-      vibrate(CONFIG.haptics.hitDurationMs);
+      host.vibrate(CONFIG.haptics.hitDurationMs);
       return;
     }
 
@@ -693,15 +615,14 @@ export function createGameLoop({
     }
 
     audio.playHit({ kind: 'double', grade: combinedGrade, combo: state.combo });
-    vibrate(CONFIG.haptics.doubleHitDurationMs);
+    host.vibrate(CONFIG.haptics.doubleHitDurationMs);
   }
 
   /**
    * Valuta lo swipe associato a uno specifico pointerId (sia su pointermove che su pointerup,
    * così anche gli flick ultra-rapidi con pochi campioni vengono sempre riconosciuti).
    */
-  function evaluateSwipeGesture(target, pointer, isRelease) {
-    const eventTime = toGameTime(pointer.time);
+  function evaluateSwipeGesture(target, pointer, eventTime, isRelease) {
     target.swipeCurrentX = pointer.x;
     target.swipeCurrentY = pointer.y;
 
@@ -753,7 +674,7 @@ export function createGameLoop({
       triggerShake(eventTime);
     }
     audio.playHit({ kind: 'swipe', grade, combo: state.combo });
-    vibrate(CONFIG.haptics.swipeHitDurationMs);
+    host.vibrate(CONFIG.haptics.swipeHitDurationMs);
   }
 
   /**
@@ -761,11 +682,11 @@ export function createGameLoop({
    * Usa test segmento-cerchio [(prevX, prevY) -> (x, y)] e consente il passaggio fluido
    * su più nodi consecutivi nello stesso sample se il movimento è molto rapido.
    */
-  function tryBurstDragHit(pointer) {
-    const eventTime = toGameTime(pointer.time);
+  function tryBurstDragHit(pointer, eventTime, metrics) {
     const timing = getMode().timing;
     const burstCfg = getBurstConfig();
-    const { width, height, targetRadius } = renderer.getMetrics();
+    const { width, height } = metrics;
+    const targetRadius = renderer.getTargetRadius(width);
     const dragRadius = targetRadius * burstCfg.dragRadiusMultiplier + CONFIG.target.hitSlopPx;
     const dragRadiusSq = dragRadius * dragRadius;
     const prevX = pointer.prevX ?? pointer.x;
@@ -821,15 +742,11 @@ export function createGameLoop({
     }
   }
 
-  function handlePointerMove(pointer) {
-    if (state.phase !== 'playing') {
-      return;
-    }
-
+  function handlePointerMove(pointer, eventTime, metrics) {
     // 1. Priorità esclusiva: se il pointerId sta tracciando uno swipe, non può mai toccare burst
     const target = findTrackingSwipeByPointer(pointer.pointerId);
     if (target) {
-      evaluateSwipeGesture(target, pointer, false);
+      evaluateSwipeGesture(target, pointer, eventTime, false);
       return;
     }
 
@@ -839,13 +756,13 @@ export function createGameLoop({
     }
 
     // 3. Sweep fluido sui nodi attivi della catena burst-arc
-    tryBurstDragHit(pointer);
+    tryBurstDragHit(pointer, eventTime, metrics);
   }
 
-  function handlePointerUp(pointer) {
+  function handlePointerUp(pointer, eventTime, _metrics, { isPlaying = true } = {}) {
     burstPointerLocks.delete(pointer.pointerId);
 
-    if (state.phase !== 'playing') {
+    if (!isPlaying) {
       return;
     }
 
@@ -854,7 +771,7 @@ export function createGameLoop({
       return;
     }
 
-    evaluateSwipeGesture(target, pointer, true);
+    evaluateSwipeGesture(target, pointer, eventTime, true);
   }
 
   function update(gameNow) {
@@ -925,8 +842,8 @@ export function createGameLoop({
     }
 
     if (targetsToMiss.length > 0) {
-      registerMiss(targetsToMiss, gameNow);
-      if (state.phase !== 'playing') {
+      const didGameOver = registerMiss(targetsToMiss, gameNow);
+      if (didGameOver) {
         return;
       }
     }
@@ -954,94 +871,12 @@ export function createGameLoop({
     }
   }
 
-  function tick() {
-    if (state.phase !== 'playing') {
-      return;
-    }
-
-    const wallNow = performance.now();
-    const rawDtSeconds = (wallNow - lastFrameWallMs) / 1000;
-    const clampedDtSeconds = Math.min(Math.max(rawDtSeconds, 0), CONFIG.loop.maxDtSeconds);
-    lastFrameWallMs = wallNow;
-
-    // Se il frame ha subito una pausa lunga, sposta l'offset del clock dello scarto soppresso
-    if (rawDtSeconds > CONFIG.loop.maxDtSeconds) {
-      const skippedMs = (rawDtSeconds - clampedDtSeconds) * 1000;
-      clockOffsetMs += skippedMs;
-    }
-
-    const gameNow = toGameTime(wallNow);
-    update(gameNow);
-
-    if (state.phase !== 'playing') {
-      return;
-    }
-
-    renderer.render(state, gameNow, clampedDtSeconds);
-    rafId = requestAnimationFrame(tick);
-  }
-
-  function completeResume(wallNow) {
-    cancelRaf();
-
-    // Compensa l'intero intervallo trascorso tra pausa e fine countdown: gameNow riparte esatto
-    if (pauseStartedWallMs !== null) {
-      clockOffsetMs += wallNow - pauseStartedWallMs;
-      pauseStartedWallMs = null;
-    }
-
-    lastFrameWallMs = wallNow;
-    state.resuming = false;
-    state.resumeStep = 0;
-    state.phase = 'playing';
-    audio.resume();
-    emitPhaseChange();
-
-    rafId = requestAnimationFrame(tick);
-  }
-
-  function tickCountdown() {
-    if (state.phase !== 'paused' || !state.resuming) {
-      return;
-    }
-
-    const wallNow = performance.now();
-    const elapsed = wallNow - countdownStartedWallMs;
-    const totalMs = CONFIG.loop.resumeCountdownMs;
-    const steps = Math.max(1, CONFIG.loop.resumeCountdownSteps || 3);
-
-    if (elapsed >= totalMs) {
-      completeResume(wallNow);
-      return;
-    }
-
-    const remainingRatio = (totalMs - elapsed) / totalMs;
-    const nextStep = Math.min(steps, Math.max(1, Math.ceil(remainingRatio * steps)));
-
-    if (nextStep !== state.resumeStep) {
-      state.resumeStep = nextStep;
-      audio.playUiTick(nextStep === 1);
-      emitPhaseChange();
-    }
-
-    rafId = requestAnimationFrame(tickCountdown);
-  }
-
-  // ---------- transizioni della macchina a stati ----------
-
-  function startGame(nextModeId = state.modeId) {
-    if (state.modeId === 'zen' && state.phase !== 'menu' && state.maxCombo > 0) {
-      onZenSessionEnd?.({ maxCombo: state.maxCombo });
-    }
-
-    cancelRaf();
-
-    const resolvedModeId = Object.prototype.hasOwnProperty.call(MODES, nextModeId)
-      ? nextModeId
+  function start(modeId, gameNow = 0) {
+    const resolvedModeId = Object.prototype.hasOwnProperty.call(MODES, modeId)
+      ? modeId
       : CONFIG.storage.defaultMode;
     const mode = MODES[resolvedModeId];
 
-    state.phase = 'playing';
     state.modeId = resolvedModeId;
     state.score = 0;
     state.combo = 0;
@@ -1059,97 +894,17 @@ export function createGameLoop({
     state.milestone = null;
     state.lastComboAt = null;
     state.lastDamageAt = null;
-    state.resuming = false;
-    state.resumeStep = 0;
 
     chainTracker.clear();
     burstPointerLocks.clear();
-
     patternGenerator.reset(resolvedModeId);
-    renderer.resetVisuals();
-    audio.resetTier();
-    audio.resume();
-
-    const wallNow = performance.now();
-    clockOffsetMs = wallNow;
-    lastFrameWallMs = wallNow;
-    pauseStartedWallMs = null;
-    frozenGameTime = 0;
-    nextSpawnTime = mode.timing.initialDelayMs;
-
-    renderer.render(state, 0, 0);
-    emitPhaseChange();
-    rafId = requestAnimationFrame(tick);
+    nextSpawnTime = gameNow + mode.timing.initialDelayMs;
   }
 
-  function pause() {
-    // Se il giocatore era nel micro-countdown al Resume, lo interrompiamo restando congelati in pausa
-    if (state.phase === 'paused' && state.resuming) {
-      cancelRaf();
-      state.resuming = false;
-      state.resumeStep = 0;
-      audio.suspend();
-      renderer.render(state, frozenGameTime, 0);
-      emitPhaseChange();
-      return;
-    }
-
-    if (state.phase !== 'playing') {
-      return;
-    }
-
-    cancelRaf();
-    const wallNow = performance.now();
-    pauseStartedWallMs = wallNow;
-    frozenGameTime = toGameTime(wallNow);
-
-    releaseTrackingSwipes();
-    state.phase = 'paused';
-    state.resuming = false;
-    state.resumeStep = 0;
-
-    audio.suspend();
-    renderer.render(state, frozenGameTime, 0);
-    emitPhaseChange();
-  }
-
-  function resume() {
-    if (state.phase !== 'paused' || state.resuming) {
-      return;
-    }
-
-    const countdownMs = Math.max(0, Number(CONFIG.loop.resumeCountdownMs) || 0);
-    const steps = Math.max(1, Number(CONFIG.loop.resumeCountdownSteps) || 3);
-
-    if (countdownMs <= 0) {
-      completeResume(performance.now());
-      return;
-    }
-
-    audio.resume();
-    state.resuming = true;
-    state.resumeStep = steps;
-    countdownStartedWallMs = performance.now();
-    emitPhaseChange();
-    audio.playUiTick(false);
-
-    rafId = requestAnimationFrame(tickCountdown);
-  }
-
-  function restart() {
-    startGame(state.modeId);
-  }
-
-  function returnToMenu() {
-    if (state.modeId === 'zen' && state.phase !== 'menu' && state.maxCombo > 0) {
-      onZenSessionEnd?.({ maxCombo: state.maxCombo });
-    }
-
-    cancelRaf();
+  function resetToMenu() {
     releaseTrackingSwipes();
     chainTracker.clear();
 
-    state.phase = 'menu';
     state.score = 0;
     state.combo = 0;
     state.maxCombo = 0;
@@ -1166,50 +921,42 @@ export function createGameLoop({
     state.milestone = null;
     state.lastComboAt = null;
     state.lastDamageAt = null;
-    state.resuming = false;
-    state.resumeStep = 0;
-    pauseStartedWallMs = null;
-    frozenGameTime = 0;
-
-    audio.resetTier();
-    audio.resume();
-    renderer.resetVisuals();
-    renderer.render(state, 0, 0);
-    emitPhaseChange();
-  }
-
-  function setMode(nextModeId) {
-    if (!Object.prototype.hasOwnProperty.call(MODES, nextModeId)) {
-      return;
-    }
-    state.modeId = nextModeId;
-  }
-
-  function setHapticsEnabled(value) {
-    hapticsEnabled = Boolean(value);
-  }
-
-  /** Ridisegna il frame corrente (utile su resize in menu, pausa o game over). */
-  function renderCurrentFrame() {
-    const now = state.phase === 'playing' ? toGameTime(performance.now()) : frozenGameTime;
-    renderer.render(state, now, 0);
   }
 
   return {
-    startGame,
-    pause,
-    resume,
-    restart,
-    returnToMenu,
-    setMode,
-    setHapticsEnabled,
-    renderCurrentFrame,
+    id: 'classic',
+    renderer,
+    bindHost(nextHost) {
+      host = nextHost;
+    },
+    start,
+    update,
+    onPause: releaseTrackingSwipes,
+    resetToMenu,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
-    getState() {
+    getSessionEndPayload() {
+      if (state.modeId === 'zen' && state.maxCombo > 0) {
+        return { maxCombo: state.maxCombo };
+      }
+      return null;
+    },
+    getRenderState() {
       return state;
     },
-    getSnapshot,
+    getSummaryState() {
+      return {
+        score: state.score,
+        combo: state.combo,
+        maxCombo: state.maxCombo,
+        health: state.health,
+        maxHealth: state.maxHealth,
+        wave: state.wave,
+        wavePhase: state.wavePhase,
+        rampProgress: state.rampProgress,
+        isAtCap: state.isAtCap,
+      };
+    },
   };
 }

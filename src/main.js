@@ -1,13 +1,13 @@
-import { createAudio } from './audio.js';
 import { CONFIG } from './config.js';
-import { createEffects } from './effects.js';
-import { createGameLoop } from './game-loop.js';
-import { createHud } from './hud.js';
-import { createInput } from './input.js';
-import { createPatternGenerator } from './patterns.js';
-import { createRenderer } from './renderer.js';
-import { createStorage } from './storage.js';
-import { createUI } from './ui.js';
+import { createAudio } from './core/audio.js';
+import { createEffects } from './core/effects.js';
+import { createHud } from './core/hud.js';
+import { createInput } from './core/input.js';
+import { createSession } from './core/session.js';
+import { createStage } from './core/stage.js';
+import { createStorage } from './core/storage.js';
+import { createUI } from './core/ui.js';
+import { createClassicEngine } from './games/classic/engine.js';
 
 /**
  * Legge il valore effettivo di safe-area-inset-top esposto in styles.css (--safe-top)
@@ -39,27 +39,34 @@ function bootstrap() {
 
   const effects = createEffects();
   const hud = createHud();
-  const renderer = createRenderer(canvas, { effects, hud });
-  const patternGenerator = createPatternGenerator(initialSettings.lastMode);
+  const stage = createStage(canvas, { effects, hud });
   const audio = createAudio(initialSettings);
+
+  // Registro dei game engine disponibili (pronto ad accogliere LinkClear)
+  const games = {
+    classic: createClassicEngine({
+      audio,
+      effects,
+      initialModeId: initialSettings.lastMode,
+    }),
+  };
 
   let ui = null;
 
-  const gameLoop = createGameLoop({
-    renderer,
-    patternGenerator,
+  const session = createSession({
+    stage,
     audio,
-    effects,
+    games,
     initialModeId: initialSettings.lastMode,
     initialHapticsEnabled: initialSettings.hapticsEnabled,
     onPhaseChange(snapshot) {
       ui?.syncPhase(snapshot);
     },
     onGameOver({ modeId, score, maxCombo, wave, rampProgress, isAtCap, elapsedMs }) {
-      const isHardcore = modeId === 'hardcore';
-      const { isNewBest, stats } = isHardcore
-        ? storage.recordHardcoreResult({ score, maxCombo })
-        : storage.recordArcadeResult({ score, maxCombo });
+      const { isNewBest, bestScore, stats } = storage.recordModeResult(modeId, {
+        score,
+        maxCombo,
+      });
       ui?.syncStats(stats);
       ui?.showGameOver({
         modeId,
@@ -69,13 +76,15 @@ function bootstrap() {
         rampProgress,
         isAtCap,
         elapsedMs,
-        bestScore: isHardcore ? stats.hardcoreBestScore : stats.arcadeBestScore,
+        bestScore,
         isNewBest,
       });
     },
-    onZenSessionEnd({ maxCombo }) {
-      const stats = storage.recordZenCombo(maxCombo);
-      ui?.syncStats(stats);
+    onSessionEnd({ modeId, maxCombo }) {
+      if (modeId === 'zen' && maxCombo > 0) {
+        const stats = storage.recordZenCombo(maxCombo);
+        ui?.syncStats(stats);
+      }
     },
   });
 
@@ -84,26 +93,26 @@ function bootstrap() {
     initialStats,
     onSelectMode(modeId) {
       const next = storage.updateSettings({ lastMode: modeId });
-      gameLoop.setMode(next.lastMode);
+      session.setMode(next.lastMode);
     },
     onPlay(modeId) {
       audio.unlock();
       storage.updateSettings({ lastMode: modeId });
-      gameLoop.startGame(modeId);
+      session.startGame(modeId);
     },
     onPause() {
-      gameLoop.pause();
+      session.pause();
     },
     onResume() {
       audio.unlock();
-      gameLoop.resume();
+      session.resume();
     },
     onRestart() {
       audio.unlock();
-      gameLoop.restart();
+      session.restart();
     },
     onMenu() {
-      gameLoop.returnToMenu();
+      session.returnToMenu();
     },
     onSettingsChange(partial) {
       audio.unlock();
@@ -115,7 +124,7 @@ function bootstrap() {
         audio.setMasterVolume(next.masterVolume);
       }
       if (partial.hapticsEnabled !== undefined) {
-        gameLoop.setHapticsEnabled(next.hapticsEnabled);
+        session.setHapticsEnabled(next.hapticsEnabled);
         if (next.hapticsEnabled && navigator.vibrate) {
           navigator.vibrate(CONFIG.haptics.hitDurationMs);
         }
@@ -129,13 +138,13 @@ function bootstrap() {
 
   const input = createInput(canvas, {
     onPointerDown(pointer) {
-      gameLoop.handlePointerDown(pointer);
+      session.handlePointerDown(pointer);
     },
     onPointerMove(pointer) {
-      gameLoop.handlePointerMove(pointer);
+      session.handlePointerMove(pointer);
     },
     onPointerUp(pointer) {
-      gameLoop.handlePointerUp(pointer);
+      session.handlePointerUp(pointer);
     },
   });
 
@@ -144,9 +153,9 @@ function bootstrap() {
     const dpr = window.devicePixelRatio || 1;
     const safeAreaTop = readSafeAreaTopPx();
 
-    renderer.resize(rect.width, rect.height, dpr, safeAreaTop);
+    stage.resize(rect.width, rect.height, dpr, safeAreaTop);
     input.updateBounds();
-    gameLoop.renderCurrentFrame();
+    session.renderCurrentFrame();
   }
 
   handleResize();
@@ -160,9 +169,9 @@ function bootstrap() {
   // Auto-pausa su cambio tab/app o perdita focus durante il gioco
   if (CONFIG.loop.autoPauseOnBackground) {
     const autoPause = () => {
-      const snap = gameLoop.getSnapshot();
+      const snap = session.getSnapshot();
       if (snap.phase === 'playing' || (snap.phase === 'paused' && snap.resuming)) {
-        gameLoop.pause();
+        session.pause();
       }
     };
 
@@ -177,17 +186,17 @@ function bootstrap() {
   // Comodità desktop: tasto Escape per pausa/riprendi o chiusura impostazioni
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    const snap = gameLoop.getSnapshot();
+    const snap = session.getSnapshot();
     if (snap.phase === 'playing') {
-      gameLoop.pause();
+      session.pause();
     } else if (snap.phase === 'paused' && !snap.resuming) {
-      gameLoop.resume();
+      session.resume();
     } else if (snap.phase === 'menu' && ui.isMenuSettingsOpen()) {
       ui.closeMenuSettings();
     }
   });
 
-  ui.syncPhase(gameLoop.getSnapshot());
+  ui.syncPhase(session.getSnapshot());
 }
 
 bootstrap();

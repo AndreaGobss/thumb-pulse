@@ -1,4 +1,4 @@
-import { CONFIG, MODES } from './config.js';
+import { CONFIG, MODES } from '../config.js';
 
 function clampVolume(value) {
   const num = Number(value);
@@ -19,6 +19,25 @@ function sanitizeMode(modeId) {
     : CONFIG.storage.defaultMode;
 }
 
+function sanitizeModeStatsMap(rawModes) {
+  const clean = {};
+  if (!rawModes || typeof rawModes !== 'object') {
+    return clean;
+  }
+  for (const [modeId, entry] of Object.entries(rawModes)) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+    clean[modeId] = {
+      bestScore: toNonNegativeInt(entry.bestScore),
+      bestCombo: toNonNegativeInt(entry.bestCombo),
+      bestChain: toNonNegativeInt(entry.bestChain),
+      gamesPlayed: toNonNegativeInt(entry.gamesPlayed),
+    };
+  }
+  return clean;
+}
+
 function getDefaultData() {
   return {
     settings: {
@@ -28,6 +47,7 @@ function getDefaultData() {
       lastMode: sanitizeMode(CONFIG.storage.defaultMode),
     },
     stats: {
+      // Campi storici di Classic mantenuti 1:1 per piena retrocompatibilità con localStorage esistente
       arcadeBestScore: 0,
       arcadeBestCombo: 0,
       arcadeGamesPlayed: 0,
@@ -35,6 +55,8 @@ function getDefaultData() {
       hardcoreBestCombo: 0,
       hardcoreGamesPlayed: 0,
       zenBestCombo: 0,
+      // Mappa estensibile per le nuove modalità (es. LinkClear)
+      modes: {},
     },
   };
 }
@@ -77,6 +99,7 @@ export function createStorage() {
             hardcoreBestCombo: toNonNegativeInt(rawStats.hardcoreBestCombo),
             hardcoreGamesPlayed: toNonNegativeInt(rawStats.hardcoreGamesPlayed),
             zenBestCombo: toNonNegativeInt(rawStats.zenBestCombo),
+            modes: sanitizeModeStatsMap(rawStats.modes),
           },
         };
       }
@@ -108,7 +131,45 @@ export function createStorage() {
   }
 
   function getStats() {
-    return { ...cache.stats };
+    const modesCopy = {};
+    for (const [id, entry] of Object.entries(cache.stats.modes || {})) {
+      modesCopy[id] = { ...entry };
+    }
+    return {
+      ...cache.stats,
+      modes: modesCopy,
+    };
+  }
+
+  function getModeStats(modeId) {
+    if (modeId === 'arcade') {
+      return {
+        bestScore: cache.stats.arcadeBestScore,
+        bestCombo: cache.stats.arcadeBestCombo,
+        bestChain: 0,
+        gamesPlayed: cache.stats.arcadeGamesPlayed,
+      };
+    }
+    if (modeId === 'hardcore') {
+      return {
+        bestScore: cache.stats.hardcoreBestScore,
+        bestCombo: cache.stats.hardcoreBestCombo,
+        bestChain: 0,
+        gamesPlayed: cache.stats.hardcoreGamesPlayed,
+      };
+    }
+    if (modeId === 'zen') {
+      return {
+        bestScore: 0,
+        bestCombo: cache.stats.zenBestCombo,
+        bestChain: 0,
+        gamesPlayed: 0,
+      };
+    }
+    const existing = cache.stats.modes?.[modeId];
+    return existing
+      ? { ...existing }
+      : { bestScore: 0, bestCombo: 0, bestChain: 0, gamesPlayed: 0 };
   }
 
   function updateSettings(partial) {
@@ -148,6 +209,7 @@ export function createStorage() {
     persist();
     return {
       isNewBest,
+      bestScore: cache.stats.arcadeBestScore,
       stats: getStats(),
     };
   }
@@ -168,6 +230,7 @@ export function createStorage() {
     persist();
     return {
       isNewBest,
+      bestScore: cache.stats.hardcoreBestScore,
       stats: getStats(),
     };
   }
@@ -181,12 +244,52 @@ export function createStorage() {
     return getStats();
   }
 
+  function recordModeResult(modeId, { score = 0, maxCombo = 0, bestChain = 0 } = {}) {
+    if (modeId === 'arcade') {
+      return recordArcadeResult({ score, maxCombo });
+    }
+    if (modeId === 'hardcore') {
+      return recordHardcoreResult({ score, maxCombo });
+    }
+    if (modeId === 'zen') {
+      const stats = recordZenCombo(maxCombo);
+      return { isNewBest: false, bestScore: 0, stats };
+    }
+
+    const safeScore = toNonNegativeInt(score);
+    const safeCombo = toNonNegativeInt(maxCombo);
+    const safeChain = toNonNegativeInt(bestChain);
+    const prev = cache.stats.modes[modeId] || {
+      bestScore: 0,
+      bestCombo: 0,
+      bestChain: 0,
+      gamesPlayed: 0,
+    };
+    const isNewBest = safeScore > 0 && safeScore > prev.bestScore;
+
+    cache.stats.modes[modeId] = {
+      bestScore: Math.max(prev.bestScore, safeScore),
+      bestCombo: Math.max(prev.bestCombo, safeCombo),
+      bestChain: Math.max(prev.bestChain, safeChain),
+      gamesPlayed: prev.gamesPlayed + 1,
+    };
+
+    persist();
+    return {
+      isNewBest,
+      bestScore: cache.stats.modes[modeId].bestScore,
+      stats: getStats(),
+    };
+  }
+
   return {
     getSettings,
     getStats,
+    getModeStats,
     updateSettings,
     recordArcadeResult,
     recordHardcoreResult,
     recordZenCombo,
+    recordModeResult,
   };
 }
