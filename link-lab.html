@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0e17" />
+  <title>ThumbPulse · LinkClear Lab</title>
+  <style>
+    :root {
+      --bg: #0b0e17;
+      --panel: rgba(15, 20, 34, 0.9);
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f8fafc;
+      --muted: rgba(248, 250, 252, 0.62);
+      --accent: #2dd4bf;
+      --accent-2: #38bdf8;
+      --gold: #facc15;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      background: radial-gradient(circle at 25% 20%, #131a2b, var(--bg) 65%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: grid;
+      grid-template-columns: minmax(320px, 430px) 1fr;
+      gap: 20px;
+      padding: 18px;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      body {
+        grid-template-columns: 1fr;
+        padding: 12px;
+      }
+    }
+
+    .stage-column {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      position: sticky;
+      top: 18px;
+    }
+
+    @media (max-width: 900px) {
+      .stage-column {
+        position: static;
+      }
+    }
+
+    .phone-frame {
+      position: relative;
+      width: min(100%, 390px);
+      aspect-ratio: 390 / 740;
+      border-radius: 28px;
+      overflow: hidden;
+      border: 1.5px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      background: var(--bg);
+    }
+
+    #lab-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    .gameover-banner {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      background: rgba(8, 11, 19, 0.78);
+      backdrop-filter: blur(8px);
+      text-align: center;
+      padding: 20px;
+    }
+
+    .gameover-banner[hidden] {
+      display: none;
+    }
+
+    .gameover-banner h2 {
+      font-size: 1.6rem;
+      font-weight: 800;
+    }
+
+    .gameover-banner p {
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .stage-actions {
+      width: min(100%, 390px);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .controls-column {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-width: 760px;
+    }
+
+    .lab-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .lab-header h1 {
+      font-size: 1.4rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .lab-header small {
+      display: block;
+      color: var(--muted);
+      font-size: 0.82rem;
+      margin-top: 2px;
+    }
+
+    .back-link {
+      color: var(--accent-2);
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card-title {
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+      gap: 8px;
+    }
+
+    .metric {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 12px;
+      padding: 8px 10px;
+    }
+
+    .metric-label {
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .metric-value {
+      font-size: 1.15rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .control-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px 16px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.84rem;
+    }
+
+    .field-val {
+      font-weight: 700;
+      color: var(--accent-2);
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.86rem;
+    }
+
+    select option {
+      background: #0f1422;
+      color: var(--text);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+
+    .toggle-row input {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .btn {
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.86rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.1s ease, background 0.15s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #081018;
+      border-color: transparent;
+    }
+
+    .btn-chip {
+      padding: 7px 11px;
+      font-size: 0.78rem;
+      border-radius: 999px;
+    }
+
+    .export-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .copy-status {
+      font-size: 0.8rem;
+      color: var(--gold);
+      font-weight: 600;
+    }
+
+    pre {
+      max-height: 220px;
+      overflow: auto;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 0.75rem;
+      line-height: 1.45;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <section class="stage-column">
+    <div class="phone-frame">
+      <canvas id="lab-canvas"></canvas>
+      <div id="lab-gameover" class="gameover-banner" hidden>
+        <h2>Mosse Esaurite</h2>
+        <p id="lab-gameover-summary">Score: 0</p>
+        <button id="btn-gameover-retry" class="btn btn-primary" type="button">Riprova subito</button>
+      </div>
+    </div>
+
+    <div class="stage-actions">
+      <button id="btn-restart" class="btn btn-primary" type="button">Ricomincia</button>
+      <button id="btn-shuffle" class="btn" type="button">Forza Shuffle</button>
+    </div>
+  </section>
+
+  <section class="controls-column">
+    <header class="lab-header">
+      <div>
+        <h1>LinkClear Lab</h1>
+        <small>Usa direttamente i moduli reali di <code>src/games/link-clear/</code> e l'audio cremoso di ThumbPulse.</small>
+      </div>
+      <a class="back-link" href="./index.html">← Torna al gioco</a>
+    </header>
+
+    <div class="card">
+      <div class="card-title">Telemetria live della run</div>
+      <div class="telemetry-grid">
+        <div class="metric">
+          <div class="metric-label">Mosse fatte</div>
+          <div id="tel-moves" class="metric-value">0</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Media catena</div>
+          <div id="tel-avg" class="metric-value">0.0</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Catena max</div>
+          <div id="tel-best" class="metric-value">0</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Loop chiusi</div>
+          <div id="tel-loops" class="metric-value">0</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Ricariche</div>
+          <div id="tel-recharges" class="metric-value">0</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Colori attivi</div>
+          <div id="tel-colors" class="metric-value">4</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Preset rapidi griglia</div>
+      <div class="preset-row">
+        <button class="btn btn-chip" type="button" data-grid-preset="6x7">6×7 Largo</button>
+        <button class="btn btn-chip" type="button" data-grid-preset="7x8">7×8 Bilanciato</button>
+        <button class="btn btn-chip" type="button" data-grid-preset="8x8">8×8 Classico</button>
+        <button class="btn btn-chip" type="button" data-grid-preset="9x9">9×9 Stretto</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Griglia &amp; Regole</div>
+      <div class="control-grid">
+        <label class="field">
+          <span class="field-top"><span>Modalità</span></span>
+          <select id="ctrl-mode">
+            <option value="linkFlow">Flow (Mosse a ricarica)</option>
+            <option value="linkClear">Clear (Svuota griglia · no refill)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Loop chiuso</span></span>
+          <select id="ctrl-loopMode">
+            <option value="clear-color">Pulisce tutto il colore</option>
+            <option value="score-bonus">Solo bonus punteggio</option>
+            <option value="off">Disattivato</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Colonne</span><span id="val-cols" class="field-val">7</span></span>
+          <input id="ctrl-cols" type="range" min="5" max="10" step="1" value="7" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Righe</span><span id="val-rows" class="field-val">8</span></span>
+          <input id="ctrl-rows" type="range" min="5" max="10" step="1" value="8" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Colori iniziali</span><span id="val-colorCount" class="field-val">5</span></span>
+          <input id="ctrl-colorCount" type="range" min="3" max="6" step="1" value="5" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>6° colore dopo N ricariche (0 = off)</span><span id="val-unlockExtra" class="field-val">2</span></span>
+          <input id="ctrl-unlockExtra" type="range" min="0" max="10" step="1" value="2" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Nodi minimi per Loop (8 dir)</span><span id="val-minLoopDiag" class="field-val">6</span></span>
+          <input id="ctrl-minLoopDiag" type="range" min="4" max="8" step="1" value="6" />
+        </label>
+
+        <label class="toggle-row">
+          <span>Consenti diagonali (8 direzioni)</span>
+          <input id="ctrl-diagonals" type="checkbox" checked />
+        </label>
+
+        <label class="toggle-row">
+          <span>Micro-thock su atterraggio</span>
+          <input id="ctrl-landTick" type="checkbox" checked />
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Animazione Caduta, Cascata &amp; Hitbox</div>
+      <div class="control-grid">
+        <label class="field">
+          <span class="field-top"><span>Gravità (celle/s²)</span><span id="val-gravity" class="field-val">46</span></span>
+          <input id="ctrl-gravity" type="range" min="18" max="90" step="2" value="46" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Squash atterraggio</span><span id="val-squash" class="field-val">1.16</span></span>
+          <input id="ctrl-squash" type="range" min="1.00" max="1.34" step="0.02" value="1.16" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Durata bounce (ms)</span><span id="val-bounceMs" class="field-val">145</span></span>
+          <input id="ctrl-bounceMs" type="range" min="60" max="280" step="5" value="145" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Stagger cascata (ms)</span><span id="val-staggerMs" class="field-val">32</span></span>
+          <input id="ctrl-staggerMs" type="range" min="14" max="75" step="2" value="32" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Hitbox drag (ratio cella)</span><span id="val-dragHit" class="field-val">0.41</span></span>
+          <input id="ctrl-dragHit" type="range" min="0.28" max="0.50" step="0.01" value="0.41" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Sfalsamento colonne refill</span><span id="val-colStagger" class="field-val">0.20</span></span>
+          <input id="ctrl-colStagger" type="range" min="0.00" max="0.60" step="0.05" value="0.20" />
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Economia Mosse (Flow)</div>
+      <div class="control-grid">
+        <label class="field">
+          <span class="field-top"><span>Mosse iniziali</span><span id="val-initialMoves" class="field-val">16</span></span>
+          <input id="ctrl-initialMoves" type="range" min="8" max="35" step="1" value="16" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Soglia ricarica base</span><span id="val-rechargeBase" class="field-val">20</span></span>
+          <input id="ctrl-rechargeBase" type="range" min="8" max="36" step="1" value="20" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Incremento soglia (+/tier)</span><span id="val-rechargeStep" class="field-val">4</span></span>
+          <input id="ctrl-rechargeStep" type="range" min="0" max="10" step="1" value="4" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Mosse premio (+N)</span><span id="val-rechargeReward" class="field-val">3</span></span>
+          <input id="ctrl-rechargeReward" type="range" min="1" max="6" step="1" value="3" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Carica coppia (2 nodi)</span><span id="val-pairCharge" class="field-val">0.5</span></span>
+          <input id="ctrl-pairCharge" type="range" min="0" max="2" step="0.25" value="0.5" />
+        </label>
+
+        <label class="field">
+          <span class="field-top"><span>Cap carica Loop</span><span id="val-loopCap" class="field-val">8</span></span>
+          <input id="ctrl-loopCap" type="range" min="2" max="16" step="1" value="8" />
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Esporta preset in <code>src/games/link-clear/config.js</code></div>
+      <div class="export-row">
+        <button id="btn-copy" class="btn btn-primary" type="button">Copia JSON</button>
+        <button id="btn-reset-defaults" class="btn" type="button">Ripristina Default</button>
+        <span id="copy-status" class="copy-status"></span>
+      </div>
+      <pre id="export-preview"></pre>
+    </div>
+  </section>
+
+  <script type="module">
+    import { createAudio } from './src/core/audio.js';
+    import { createEffects } from './src/core/effects.js';
+    import { createHud } from './src/core/hud.js';
+    import { createInput } from './src/core/input.js';
+    import { createSession } from './src/core/session.js';
+    import { createStage } from './src/core/stage.js';
+    import { LINK_CONFIG } from './src/games/link-clear/config.js';
+    import { createLinkClearEngine } from './src/games/link-clear/engine.js';
+
+    const canvas = document.getElementById('lab-canvas');
+    const gameoverBanner = document.getElementById('lab-gameover');
+    const gameoverSummary = document.getElementById('lab-gameover-summary');
+
+    const effects = createEffects();
+    const hud = createHud();
+    const stage = createStage(canvas, { effects, hud });
+    const audio = createAudio({ audioEnabled: true, masterVolume: 0.85 });
+
+    const linkEngine = createLinkClearEngine({
+      audio,
+      effects,
+      initialModeId: 'linkFlow',
+    });
+
+    const session = createSession({
+      stage,
+      audio,
+      games: { 'link-clear': linkEngine },
+      initialModeId: 'linkFlow',
+      initialHapticsEnabled: true,
+      onGameOver({ modeId, score, bestChain, recharges = 0, boardLevel = 1, remainingNodes = 0, movesUsed = 0 }) {
+        gameoverSummary.textContent =
+          modeId === 'linkClear'
+            ? `Score: ${score.toLocaleString('it-IT')} · Board: ${boardLevel} · Rimasti: ${remainingNodes} · Catena max: ${bestChain}`
+            : `Score: ${score.toLocaleString('it-IT')} · Catena max: ${bestChain} · Ricariche: ${recharges} · Mosse: ${movesUsed}`;
+        gameoverBanner.hidden = false;
+      },
+    });
+
+    const input = createInput(canvas, {
+      onPointerDown(p) {
+        session.handlePointerDown(p);
+      },
+      onPointerMove(p) {
+        session.handlePointerMove(p);
+      },
+      onPointerUp(p) {
+        session.handlePointerUp(p);
+      },
+    });
+
+    function handleResize() {
+      const rect = canvas.getBoundingClientRect();
+      stage.resize(rect.width, rect.height, window.devicePixelRatio || 1, 0);
+      input.updateBounds();
+      session.renderCurrentFrame();
+    }
+    window.addEventListener('resize', handleResize);
+
+    // ---------- Controlli ----------
+
+    const controls = {
+      mode: document.getElementById('ctrl-mode'),
+      loopMode: document.getElementById('ctrl-loopMode'),
+      cols: document.getElementById('ctrl-cols'),
+      rows: document.getElementById('ctrl-rows'),
+      colorCount: document.getElementById('ctrl-colorCount'),
+      unlockExtra: document.getElementById('ctrl-unlockExtra'),
+      minLoopDiag: document.getElementById('ctrl-minLoopDiag'),
+      diagonals: document.getElementById('ctrl-diagonals'),
+      landTick: document.getElementById('ctrl-landTick'),
+      gravity: document.getElementById('ctrl-gravity'),
+      squash: document.getElementById('ctrl-squash'),
+      bounceMs: document.getElementById('ctrl-bounceMs'),
+      staggerMs: document.getElementById('ctrl-staggerMs'),
+      dragHit: document.getElementById('ctrl-dragHit'),
+      colStagger: document.getElementById('ctrl-colStagger'),
+      initialMoves: document.getElementById('ctrl-initialMoves'),
+      rechargeBase: document.getElementById('ctrl-rechargeBase'),
+      rechargeStep: document.getElementById('ctrl-rechargeStep'),
+      rechargeReward: document.getElementById('ctrl-rechargeReward'),
+      pairCharge: document.getElementById('ctrl-pairCharge'),
+      loopCap: document.getElementById('ctrl-loopCap'),
+    };
+
+    const exportPreview = document.getElementById('export-preview');
+    const copyStatus = document.getElementById('copy-status');
+
+    function readOverrides() {
+      const squashX = Number(controls.squash.value);
+      const squashY = Number((2 - squashX).toFixed(2));
+      return {
+        grid: {
+          cols: Number(controls.cols.value),
+          rows: Number(controls.rows.value),
+          dragHitRadiusRatio: Number(controls.dragHit.value),
+        },
+        rules: {
+          allowDiagonals: Boolean(controls.diagonals.checked),
+          loopMode: controls.loopMode.value,
+          minLoopNodesDiag: Number(controls.minLoopDiag.value),
+          colorCount: Number(controls.colorCount.value),
+          maxColorCount: 6,
+          unlockExtraColorAtTier: Number(controls.unlockExtra.value),
+        },
+        moves: {
+          initialMoves: Number(controls.initialMoves.value),
+          rechargeBase: Number(controls.rechargeBase.value),
+          rechargeStep: Number(controls.rechargeStep.value),
+          rechargeReward: Number(controls.rechargeReward.value),
+          pairCharge: Number(controls.pairCharge.value),
+          loopChargeCap: Number(controls.loopCap.value),
+        },
+        animation: {
+          gravityCellsPerSec2: Number(controls.gravity.value),
+          landingSquashX: squashX,
+          landingSquashY: squashY,
+          landingBounceDurationMs: Number(controls.bounceMs.value),
+          cascadeStaggerMs: Number(controls.staggerMs.value),
+          refillColumnStaggerRows: Number(controls.colStagger.value),
+          landingTickEnabled: Boolean(controls.landTick.checked),
+        },
+      };
+    }
+
+    function syncValueLabels() {
+      document.getElementById('val-cols').textContent = controls.cols.value;
+      document.getElementById('val-rows').textContent = controls.rows.value;
+      document.getElementById('val-colorCount').textContent = controls.colorCount.value;
+      document.getElementById('val-unlockExtra').textContent = controls.unlockExtra.value;
+      document.getElementById('val-minLoopDiag').textContent = controls.minLoopDiag.value;
+      document.getElementById('val-gravity').textContent = controls.gravity.value;
+      document.getElementById('val-squash').textContent = Number(controls.squash.value).toFixed(2);
+      document.getElementById('val-bounceMs').textContent = controls.bounceMs.value;
+      document.getElementById('val-staggerMs').textContent = controls.staggerMs.value;
+      document.getElementById('val-dragHit').textContent = Number(controls.dragHit.value).toFixed(2);
+      document.getElementById('val-colStagger').textContent = Number(controls.colStagger.value).toFixed(2);
+      document.getElementById('val-initialMoves').textContent = controls.initialMoves.value;
+      document.getElementById('val-rechargeBase').textContent = controls.rechargeBase.value;
+      document.getElementById('val-rechargeStep').textContent = controls.rechargeStep.value;
+      document.getElementById('val-rechargeReward').textContent = controls.rechargeReward.value;
+      document.getElementById('val-pairCharge').textContent = Number(controls.pairCharge.value).toFixed(2);
+      document.getElementById('val-loopCap').textContent = controls.loopCap.value;
+    }
+
+    function updateExportPreview() {
+      exportPreview.textContent = JSON.stringify(readOverrides(), null, 2);
+    }
+
+    function applyControls({ resetBoard = false } = {}) {
+      syncValueLabels();
+      const overrides = readOverrides();
+      updateExportPreview();
+      linkEngine.applyLabOverrides(overrides, { resetBoard: false });
+      if (resetBoard) {
+        gameoverBanner.hidden = true;
+        session.startGame(controls.mode.value);
+      }
+    }
+
+    function loadDefaults() {
+      controls.mode.value = 'linkFlow';
+      controls.loopMode.value = LINK_CONFIG.rules.loopMode;
+      controls.cols.value = String(LINK_CONFIG.grid.cols);
+      controls.rows.value = String(LINK_CONFIG.grid.rows);
+      controls.colorCount.value = String(LINK_CONFIG.rules.colorCount);
+      controls.unlockExtra.value = String(LINK_CONFIG.rules.unlockExtraColorAtTier);
+      controls.minLoopDiag.value = String(LINK_CONFIG.rules.minLoopNodesDiag);
+      controls.diagonals.checked = Boolean(LINK_CONFIG.rules.allowDiagonals);
+      controls.landTick.checked = Boolean(LINK_CONFIG.animation.landingTickEnabled);
+      controls.gravity.value = String(LINK_CONFIG.animation.gravityCellsPerSec2);
+      controls.squash.value = String(LINK_CONFIG.animation.landingSquashX);
+      controls.bounceMs.value = String(LINK_CONFIG.animation.landingBounceDurationMs);
+      controls.staggerMs.value = String(LINK_CONFIG.animation.cascadeStaggerMs);
+      controls.dragHit.value = String(LINK_CONFIG.grid.dragHitRadiusRatio);
+      controls.colStagger.value = String(LINK_CONFIG.animation.refillColumnStaggerRows);
+      controls.initialMoves.value = String(LINK_CONFIG.moves.initialMoves);
+      controls.rechargeBase.value = String(LINK_CONFIG.moves.rechargeBase);
+      controls.rechargeStep.value = String(LINK_CONFIG.moves.rechargeStep);
+      controls.rechargeReward.value = String(LINK_CONFIG.moves.rechargeReward);
+      controls.pairCharge.value = String(LINK_CONFIG.moves.pairCharge);
+      controls.loopCap.value = String(LINK_CONFIG.moves.loopChargeCap);
+    }
+
+    // Controlli che cambiano geometria/regole strutturali riavviano pulitamente la griglia
+    const resetKeys = new Set(['mode', 'cols', 'rows', 'colorCount', 'initialMoves', 'rechargeBase']);
+    for (const [key, inputEl] of Object.entries(controls)) {
+      const handler = () => {
+        if (key === 'mode') {
+          controls.loopMode.value =
+            controls.mode.value === 'linkClear' ? 'score-bonus' : LINK_CONFIG.rules.loopMode;
+        }
+        applyControls({ resetBoard: resetKeys.has(key) });
+      };
+      inputEl.addEventListener('input', handler);
+      inputEl.addEventListener('change', handler);
+    }
+
+    // Preset rapidi griglia
+    for (const btn of document.querySelectorAll('[data-grid-preset]')) {
+      btn.addEventListener('click', () => {
+        const [c, r] = btn.dataset.gridPreset.split('x').map(Number);
+        controls.cols.value = String(c);
+        controls.rows.value = String(r);
+        applyControls({ resetBoard: true });
+      });
+    }
+
+    document.getElementById('btn-restart').addEventListener('click', () => {
+      audio.unlock();
+      gameoverBanner.hidden = true;
+      session.startGame(controls.mode.value);
+    });
+
+    document.getElementById('btn-gameover-retry').addEventListener('click', () => {
+      audio.unlock();
+      gameoverBanner.hidden = true;
+      session.startGame(controls.mode.value);
+    });
+
+    document.getElementById('btn-shuffle').addEventListener('click', () => {
+      audio.unlock();
+      linkEngine.forceShuffle();
+    });
+
+    document.getElementById('btn-reset-defaults').addEventListener('click', () => {
+      loadDefaults();
+      applyControls({ resetBoard: true });
+    });
+
+    document.getElementById('btn-copy').addEventListener('click', async () => {
+      const json = JSON.stringify(readOverrides(), null, 2);
+      try {
+        await navigator.clipboard.writeText(json);
+        copyStatus.textContent = 'Copiato negli appunti!';
+      } catch (_err) {
+        copyStatus.textContent = 'Seleziona e copia il JSON qui sotto.';
+      }
+      setTimeout(() => {
+        copyStatus.textContent = '';
+      }, 2200);
+    });
+
+    // Telemetria live a bassa frequenza (4 Hz)
+    setInterval(() => {
+      const t = linkEngine.getTelemetry();
+      document.getElementById('tel-moves').textContent = String(t.movesMade);
+      document.getElementById('tel-avg').textContent = t.avgChain.toFixed(1);
+      document.getElementById('tel-best').textContent = String(t.bestChain);
+      document.getElementById('tel-loops').textContent = String(t.loopsCount);
+      document.getElementById('tel-recharges').textContent = String(t.rechargesCount);
+      document.getElementById('tel-colors').textContent = String(t.activeColorCount);
+    }, 250);
+
+    // Avvio
+    loadDefaults();
+    handleResize();
+    applyControls({ resetBoard: true });
+  </script>
+</body>
+</html>

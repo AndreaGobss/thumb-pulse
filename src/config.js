@@ -253,6 +253,26 @@ export const MODES = {
       minBurstSpacingMs: 62,
     },
   },
+
+  linkFlow: {
+    id: 'linkFlow',
+    game: 'link-clear',
+    label: 'Flow',
+    subtitle: 'Mosse a ricarica · 8 direzioni',
+    hasGameOver: true,
+    health: null,
+    waves: null,
+  },
+
+  linkClear: {
+    id: 'linkClear',
+    game: 'link-clear',
+    label: 'Clear',
+    subtitle: 'Svuota la griglia · Nessun refill',
+    hasGameOver: true,
+    health: null,
+    waves: null,
+  },
 };
 
 export const CONFIG = {

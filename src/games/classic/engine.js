@@ -7,14 +7,22 @@ import { createClassicRenderer } from './renderer.js';
  * Gestisce pattern, finestre di timing, tap singoli, double-tap simultanei,
  * swipe direzionali, catene burst-arc, combo, energia (HP) ed effetti.
  */
+function resolveClassicModeId(modeId) {
+  if (
+    Object.prototype.hasOwnProperty.call(MODES, modeId) &&
+    MODES[modeId]?.game === 'classic'
+  ) {
+    return modeId;
+  }
+  return 'zen';
+}
+
 export function createClassicEngine({
   audio,
   effects,
-  initialModeId = CONFIG.storage.defaultMode,
+  initialModeId = 'zen',
 }) {
-  const initialMode = Object.prototype.hasOwnProperty.call(MODES, initialModeId)
-    ? initialModeId
-    : CONFIG.storage.defaultMode;
+  const initialMode = resolveClassicModeId(initialModeId);
 
   const patternGenerator = createPatternGenerator(initialMode);
   const renderer = createClassicRenderer();
@@ -872,9 +880,7 @@ export function createClassicEngine({
   }
 
   function start(modeId, gameNow = 0) {
-    const resolvedModeId = Object.prototype.hasOwnProperty.call(MODES, modeId)
-      ? modeId
-      : CONFIG.storage.defaultMode;
+    const resolvedModeId = resolveClassicModeId(modeId);
     const mode = MODES[resolvedModeId];
 
     state.modeId = resolvedModeId;

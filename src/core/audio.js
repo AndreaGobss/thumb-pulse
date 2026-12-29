@@ -27,6 +27,7 @@ export function createAudio(initialSettings = {}) {
   let primed = false;
   let currentTier = 0;
   let lastBurstScheduledTime = 0;
+  let lastLandTickTime = 0;
 
   // Stato runtime controllato da UI/storage e pausa del game loop
   let enabled =
@@ -165,6 +166,7 @@ export function createAudio(initialSettings = {}) {
   function resetTier() {
     currentTier = 0;
     lastBurstScheduledTime = 0;
+    lastLandTickTime = 0;
     if (ctx) {
       syncTierBuses(0, ctx.currentTime);
     }
@@ -620,6 +622,51 @@ export function createAudio(initialSettings = {}) {
   }
 
   /**
+   * Micro-click tattile durante il trascinamento di una catena LinkClear:
+   * pitch delicatamente ascendente nodo dopo nodo, oppure leggermente più basso su backtrack.
+   */
+  function playLinkStep(stepIndex = 0, isBacktrack = false) {
+    if (!canPlay()) return;
+
+    master.gain.value = masterVolume;
+    const clampedStep = Math.max(0, Math.min(12, stepIndex));
+    const pitchMul = isBacktrack ? 0.78 : 0.86 + clampedStep * 0.042;
+    const gainMul = isBacktrack ? cfg.volumes.arm * 0.85 : cfg.volumes.arm * 1.15;
+
+    triggerClick({
+      start: ctx.currentTime + 0.003,
+      pitchMul,
+      gainMul,
+      sendToDelay: false,
+      useJitter: false,
+    });
+  }
+
+  /**
+   * Micro-thock morbido e rate-limited quando i nodi LinkClear atterrano dopo la caduta.
+   * Mantiene un cooldown minimo per produrre un "trrr" organico senza saturare su cadute multiple.
+   */
+  function playLandTick(landedCount = 1) {
+    if (!canPlay()) return;
+
+    const now = ctx.currentTime;
+    if (now - lastLandTickTime < 0.032) {
+      return;
+    }
+    lastLandTickTime = now;
+
+    master.gain.value = masterVolume;
+    const weightBoost = Math.min(1.45, 0.9 + landedCount * 0.12);
+    triggerClick({
+      start: now + 0.003,
+      pitchMul: 0.62,
+      gainMul: 0.18 * weightBoost,
+      sendToDelay: false,
+      useJitter: true,
+    });
+  }
+
+  /**
    * Miss: tono basso e smorzato (dry). Aggiorna il tier in base alla combo residua
    * (0 in Arcade, ridotta dolcemente in Zen).
    */
@@ -821,6 +868,8 @@ export function createAudio(initialSettings = {}) {
     playHit,
     playBurstHit,
     playArm,
+    playLinkStep,
+    playLandTick,
     playMiss,
     playUiTick,
     playComboMilestone,

@@ -56,12 +56,12 @@
         <div class="menu-dock">
           <div class="game-family-list" aria-label="Modalità di gioco">
             <!-- Famiglia Classic (espandibile con Zen / Arcade / Hardcore) -->
-            <div class="family-card is-active is-expanded" data-family="classic">
+            <div class="family-card is-active" data-family="classic">
               <button
                 class="family-header"
                 type="button"
                 data-family-toggle="classic"
-                aria-expanded="true"
+                aria-expanded="false"
                 aria-controls="family-body-classic"
               >
                 <span class="family-header-copy">
@@ -76,7 +76,7 @@
                 </svg>
               </button>
 
-              <div id="family-body-classic" class="family-body">
+              <div id="family-body-classic" class="family-body" hidden>
                 <div class="mode-selector" role="radiogroup" aria-label="Modalità Classic">
                   <button
                     id="mode-btn-zen"
@@ -129,23 +129,62 @@
               </div>
             </div>
 
-            <!-- Famiglia LinkClear (pronta per lo Step 2) -->
-            <div class="family-card is-coming-soon" data-family="link-clear">
+            <!-- Famiglia LinkClear (espandibile con Flow / Clear) -->
+            <div class="family-card" data-family="link-clear">
               <button
                 class="family-header"
                 type="button"
                 data-family-toggle="link-clear"
                 aria-expanded="false"
-                disabled
+                aria-controls="family-body-link-clear"
               >
                 <span class="family-header-copy">
                   <span class="family-title-row">
                     <span class="family-name">LinkClear</span>
-                    <span class="mode-pill mode-pill-compact mode-pill-soon">In arrivo</span>
+                    <span id="family-badge-link-clear" class="mode-pill mode-pill-compact" data-mode="linkFlow" hidden>Flow</span>
                   </span>
                   <span class="family-desc">Catene su griglia · Ritmo calmo</span>
                 </span>
+                <svg class="family-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
               </button>
+
+              <div id="family-body-link-clear" class="family-body" hidden>
+                <div class="mode-selector" role="radiogroup" aria-label="Modalità LinkClear">
+                  <button
+                    id="mode-btn-linkFlow"
+                    class="mode-card"
+                    type="button"
+                    role="radio"
+                    aria-checked="false"
+                    data-mode="linkFlow"
+                  >
+                    <span class="mode-card-header">
+                      <span class="mode-name" data-mode-label="linkFlow">Flow</span>
+                      <span class="mode-dot mode-dot-linkFlow" aria-hidden="true"></span>
+                    </span>
+                    <span class="mode-desc" data-mode-subtitle="linkFlow">Mosse a ricarica · 8 direzioni</span>
+                    <span id="mode-meta-linkFlow" class="mode-meta" hidden></span>
+                  </button>
+
+                  <button
+                    id="mode-btn-linkClear"
+                    class="mode-card"
+                    type="button"
+                    role="radio"
+                    aria-checked="false"
+                    data-mode="linkClear"
+                  >
+                    <span class="mode-card-header">
+                      <span class="mode-name" data-mode-label="linkClear">Clear</span>
+                      <span class="mode-dot mode-dot-linkClear" aria-hidden="true"></span>
+                    </span>
+                    <span class="mode-desc" data-mode-subtitle="linkClear">Svuota la griglia · Nessun refill</span>
+                    <span id="mode-meta-linkClear" class="mode-meta" hidden></span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 

@@ -27,10 +27,13 @@ export function createUI({
     familyCards: Array.from(document.querySelectorAll('.family-card[data-family]')),
     familyToggles: Array.from(document.querySelectorAll('[data-family-toggle]')),
     classicActiveModeBadge: document.getElementById('family-badge-classic'),
+    linkActiveModeBadge: document.getElementById('family-badge-link-clear'),
     modeButtons: Array.from(document.querySelectorAll('.mode-card[data-mode]')),
     modeMetaZen: document.getElementById('mode-meta-zen'),
     modeMetaArcade: document.getElementById('mode-meta-arcade'),
     modeMetaHardcore: document.getElementById('mode-meta-hardcore'),
+    modeMetaLinkFlow: document.getElementById('mode-meta-linkFlow'),
+    modeMetaLinkClear: document.getElementById('mode-meta-linkClear'),
     playBtn: document.getElementById('play-btn'),
 
     pauseOverlay: document.getElementById('pause-overlay'),
@@ -54,10 +57,12 @@ export function createUI({
     gameoverScore: document.getElementById('gameover-score'),
     gameoverStatsGrid: document.getElementById('gameover-stats-grid'),
     gameoverBest: document.getElementById('gameover-best'),
+    gameoverSecondLabel: document.querySelector('#gameover-combo')?.previousElementSibling || null,
     gameoverCombo: document.getElementById('gameover-combo'),
     gameoverThirdLabel: document.getElementById('gameover-third-label'),
     gameoverWave: document.getElementById('gameover-wave'),
     gameoverDurationBox: document.getElementById('gameover-duration-box'),
+    gameoverFourthLabel: document.querySelector('#gameover-duration')?.previousElementSibling || null,
     gameoverDuration: document.getElementById('gameover-duration'),
     retryBtn: document.getElementById('retry-btn'),
     gameoverMenuBtn: document.getElementById('gameover-menu-btn'),
@@ -65,8 +70,9 @@ export function createUI({
 
   let settings = { ...initialSettings };
   let stats = { ...initialStats };
-  let selectedMode = settings.lastMode || CONFIG.storage.defaultMode;
-  let expandedFamily = MODES[selectedMode]?.game || 'classic';
+  let selectedMode = CONFIG.storage.defaultMode;
+  // All'avvio entrambe le famiglie partono chiuse e pulite (nessun ripristino da storage)
+  let expandedFamily = null;
   let menuSettingsOpen = false;
   let lastSnapshot = { phase: 'menu', modeId: selectedMode, resuming: false, resumeStep: 0 };
   let lastCountdownStep = 0;
@@ -141,6 +147,17 @@ export function createUI({
         el.classicActiveModeBadge.hidden = true;
       }
     }
+
+    if (el.linkActiveModeBadge) {
+      const mode = MODES[selectedMode];
+      if (mode && mode.game === 'link-clear') {
+        el.linkActiveModeBadge.textContent = mode.label;
+        el.linkActiveModeBadge.dataset.mode = mode.id;
+        el.linkActiveModeBadge.hidden = false;
+      } else {
+        el.linkActiveModeBadge.hidden = true;
+      }
+    }
   }
 
   function renderModeSelection() {
@@ -176,6 +193,27 @@ export function createUI({
         el.modeMetaZen.hidden = false;
       } else {
         el.modeMetaZen.hidden = true;
+      }
+    }
+
+    const linkFlowStats = stats.modes?.linkFlow;
+    if (el.modeMetaLinkFlow) {
+      if (linkFlowStats && linkFlowStats.bestScore > 0) {
+        el.modeMetaLinkFlow.textContent = `Best: ${formatNumber(linkFlowStats.bestScore)}`;
+        el.modeMetaLinkFlow.hidden = false;
+      } else {
+        el.modeMetaLinkFlow.hidden = true;
+      }
+    }
+
+    const linkClearStats = stats.modes?.linkClear;
+    if (el.modeMetaLinkClear) {
+      if (linkClearStats && linkClearStats.bestScore > 0) {
+        const boardSuffix = linkClearStats.bestBoard > 1 ? ` · B${linkClearStats.bestBoard}` : '';
+        el.modeMetaLinkClear.textContent = `Best: ${formatNumber(linkClearStats.bestScore)}${boardSuffix}`;
+        el.modeMetaLinkClear.hidden = false;
+      } else {
+        el.modeMetaLinkClear.hidden = true;
       }
     }
   }
@@ -392,11 +430,6 @@ export function createUI({
 
     syncSettings(nextSettings) {
       settings = { ...nextSettings };
-      if (nextSettings.lastMode && MODES[nextSettings.lastMode]) {
-        selectedMode = nextSettings.lastMode;
-        expandedFamily = MODES[selectedMode].game || 'classic';
-        renderModeSelection();
-      }
       renderSettingsControls();
     },
 
@@ -404,6 +437,11 @@ export function createUI({
       modeId = 'arcade',
       score,
       maxCombo,
+      bestChain = 0,
+      recharges = 0,
+      boardLevel = 1,
+      remainingNodes = 0,
+      movesUsed = 0,
       wave,
       rampProgress = 0,
       isAtCap = false,
@@ -413,23 +451,51 @@ export function createUI({
     }) {
       const mode = MODES[modeId];
       const isHardcore = modeId === 'hardcore';
+      const isLinkClearMode = modeId === 'linkClear';
+      const isLinkFamily = mode?.game === 'link-clear';
 
       if (el.gameoverModePill) {
-        el.gameoverModePill.textContent = mode ? mode.label : modeId;
+        el.gameoverModePill.textContent = isLinkFamily
+          ? `LinkClear · ${mode.label}`
+          : mode
+            ? mode.label
+            : modeId;
         el.gameoverModePill.dataset.mode = modeId;
       }
       if (el.gameoverScore) el.gameoverScore.textContent = formatNumber(score);
       if (el.gameoverBest) el.gameoverBest.textContent = formatNumber(bestScore);
-      if (el.gameoverCombo) el.gameoverCombo.textContent = `${maxCombo}x`;
 
-      if (isHardcore) {
+      if (isLinkClearMode) {
+        if (el.gameoverSecondLabel) el.gameoverSecondLabel.textContent = 'Board';
+        if (el.gameoverCombo) el.gameoverCombo.textContent = String(boardLevel);
+        if (el.gameoverThirdLabel) el.gameoverThirdLabel.textContent = 'Rimasti';
+        if (el.gameoverWave) el.gameoverWave.textContent = String(remainingNodes);
+        if (el.gameoverFourthLabel) el.gameoverFourthLabel.textContent = 'Catena Max';
+        if (el.gameoverDuration) el.gameoverDuration.textContent = String(bestChain);
+        if (el.gameoverDurationBox) el.gameoverDurationBox.hidden = false;
+        el.gameoverStatsGrid?.classList.add('stats-grid-four');
+      } else if (isLinkFamily) {
+        if (el.gameoverSecondLabel) el.gameoverSecondLabel.textContent = 'Catena Max';
+        if (el.gameoverCombo) el.gameoverCombo.textContent = `${bestChain}`;
+        if (el.gameoverThirdLabel) el.gameoverThirdLabel.textContent = 'Ricariche';
+        if (el.gameoverWave) el.gameoverWave.textContent = String(recharges);
+        if (el.gameoverFourthLabel) el.gameoverFourthLabel.textContent = 'Mosse';
+        if (el.gameoverDuration) el.gameoverDuration.textContent = String(movesUsed);
+        if (el.gameoverDurationBox) el.gameoverDurationBox.hidden = false;
+        el.gameoverStatsGrid?.classList.add('stats-grid-four');
+      } else if (isHardcore) {
         const pct = Math.min(99, Math.round(Math.max(0, Math.min(1, rampProgress)) * 100));
+        if (el.gameoverSecondLabel) el.gameoverSecondLabel.textContent = 'Max Combo';
+        if (el.gameoverCombo) el.gameoverCombo.textContent = `${maxCombo}x`;
         if (el.gameoverThirdLabel) el.gameoverThirdLabel.textContent = 'Intensità';
         if (el.gameoverWave) el.gameoverWave.textContent = isAtCap ? 'MAX' : `${pct}%`;
+        if (el.gameoverFourthLabel) el.gameoverFourthLabel.textContent = 'Durata';
         if (el.gameoverDuration) el.gameoverDuration.textContent = formatDuration(elapsedMs);
         if (el.gameoverDurationBox) el.gameoverDurationBox.hidden = false;
         el.gameoverStatsGrid?.classList.add('stats-grid-four');
       } else {
+        if (el.gameoverSecondLabel) el.gameoverSecondLabel.textContent = 'Max Combo';
+        if (el.gameoverCombo) el.gameoverCombo.textContent = `${maxCombo}x`;
         if (el.gameoverThirdLabel) el.gameoverThirdLabel.textContent = 'Onda';
         if (el.gameoverWave) el.gameoverWave.textContent = String(wave);
         if (el.gameoverDurationBox) el.gameoverDurationBox.hidden = true;

@@ -8,6 +8,7 @@ import { createStage } from './core/stage.js';
 import { createStorage } from './core/storage.js';
 import { createUI } from './core/ui.js';
 import { createClassicEngine } from './games/classic/engine.js';
+import { createLinkClearEngine } from './games/link-clear/engine.js';
 
 /**
  * Legge il valore effettivo di safe-area-inset-top esposto in styles.css (--safe-top)
@@ -42,12 +43,17 @@ function bootstrap() {
   const stage = createStage(canvas, { effects, hud });
   const audio = createAudio(initialSettings);
 
-  // Registro dei game engine disponibili (pronto ad accogliere LinkClear)
+  // Registro dei game engine disponibili (Classic + LinkClear)
   const games = {
     classic: createClassicEngine({
       audio,
       effects,
-      initialModeId: initialSettings.lastMode,
+      initialModeId: 'zen',
+    }),
+    'link-clear': createLinkClearEngine({
+      audio,
+      effects,
+      initialModeId: 'linkFlow',
     }),
   };
 
@@ -57,21 +63,41 @@ function bootstrap() {
     stage,
     audio,
     games,
-    initialModeId: initialSettings.lastMode,
+    initialModeId: CONFIG.storage.defaultMode,
     initialHapticsEnabled: initialSettings.hapticsEnabled,
     onPhaseChange(snapshot) {
       ui?.syncPhase(snapshot);
     },
-    onGameOver({ modeId, score, maxCombo, wave, rampProgress, isAtCap, elapsedMs }) {
+    onGameOver({
+      modeId,
+      score,
+      maxCombo,
+      bestChain = 0,
+      recharges = 0,
+      boardLevel = 1,
+      remainingNodes = 0,
+      movesUsed = 0,
+      wave = 1,
+      rampProgress = 0,
+      isAtCap = false,
+      elapsedMs = 0,
+    }) {
       const { isNewBest, bestScore, stats } = storage.recordModeResult(modeId, {
         score,
         maxCombo,
+        bestChain,
+        boardLevel,
       });
       ui?.syncStats(stats);
       ui?.showGameOver({
         modeId,
         score,
         maxCombo,
+        bestChain,
+        recharges,
+        boardLevel,
+        remainingNodes,
+        movesUsed,
         wave,
         rampProgress,
         isAtCap,
@@ -80,7 +106,7 @@ function bootstrap() {
         isNewBest,
       });
     },
-    onSessionEnd({ modeId, maxCombo }) {
+    onSessionEnd({ modeId, maxCombo = 0 }) {
       if (modeId === 'zen' && maxCombo > 0) {
         const stats = storage.recordZenCombo(maxCombo);
         ui?.syncStats(stats);
@@ -92,12 +118,10 @@ function bootstrap() {
     initialSettings,
     initialStats,
     onSelectMode(modeId) {
-      const next = storage.updateSettings({ lastMode: modeId });
-      session.setMode(next.lastMode);
+      session.setMode(modeId);
     },
     onPlay(modeId) {
       audio.unlock();
-      storage.updateSettings({ lastMode: modeId });
       session.startGame(modeId);
     },
     onPause() {

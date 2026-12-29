@@ -1,4 +1,4 @@
-import { CONFIG, MODES } from '../config.js';
+import { CONFIG } from '../config.js';
 
 function clampVolume(value) {
   const num = Number(value);
@@ -11,12 +11,6 @@ function clampVolume(value) {
 function toNonNegativeInt(value, fallback = 0) {
   const num = Math.floor(Number(value));
   return Number.isFinite(num) && num >= 0 ? num : fallback;
-}
-
-function sanitizeMode(modeId) {
-  return Object.prototype.hasOwnProperty.call(MODES, modeId)
-    ? modeId
-    : CONFIG.storage.defaultMode;
 }
 
 function sanitizeModeStatsMap(rawModes) {
@@ -32,6 +26,7 @@ function sanitizeModeStatsMap(rawModes) {
       bestScore: toNonNegativeInt(entry.bestScore),
       bestCombo: toNonNegativeInt(entry.bestCombo),
       bestChain: toNonNegativeInt(entry.bestChain),
+      bestBoard: toNonNegativeInt(entry.bestBoard),
       gamesPlayed: toNonNegativeInt(entry.gamesPlayed),
     };
   }
@@ -44,7 +39,6 @@ function getDefaultData() {
       audioEnabled: Boolean(CONFIG.audio.enabled && !CONFIG.audio.startMuted),
       masterVolume: clampVolume(CONFIG.audio.masterVolume),
       hapticsEnabled: Boolean(CONFIG.haptics.enabled),
-      lastMode: sanitizeMode(CONFIG.storage.defaultMode),
     },
     stats: {
       // Campi storici di Classic mantenuti 1:1 per piena retrocompatibilità con localStorage esistente
@@ -89,7 +83,6 @@ export function createStorage() {
               typeof rawSettings.hapticsEnabled === 'boolean'
                 ? rawSettings.hapticsEnabled
                 : defaults.settings.hapticsEnabled,
-            lastMode: sanitizeMode(rawSettings.lastMode),
           },
           stats: {
             arcadeBestScore: toNonNegativeInt(rawStats.arcadeBestScore),
@@ -169,7 +162,7 @@ export function createStorage() {
     const existing = cache.stats.modes?.[modeId];
     return existing
       ? { ...existing }
-      : { bestScore: 0, bestCombo: 0, bestChain: 0, gamesPlayed: 0 };
+      : { bestScore: 0, bestCombo: 0, bestChain: 0, bestBoard: 0, gamesPlayed: 0 };
   }
 
   function updateSettings(partial) {
@@ -183,9 +176,6 @@ export function createStorage() {
     }
     if (typeof partial.hapticsEnabled === 'boolean') {
       next.hapticsEnabled = partial.hapticsEnabled;
-    }
-    if (partial.lastMode !== undefined) {
-      next.lastMode = sanitizeMode(partial.lastMode);
     }
 
     cache.settings = next;
@@ -244,7 +234,7 @@ export function createStorage() {
     return getStats();
   }
 
-  function recordModeResult(modeId, { score = 0, maxCombo = 0, bestChain = 0 } = {}) {
+  function recordModeResult(modeId, { score = 0, maxCombo = 0, bestChain = 0, boardLevel = 0 } = {}) {
     if (modeId === 'arcade') {
       return recordArcadeResult({ score, maxCombo });
     }
@@ -259,10 +249,12 @@ export function createStorage() {
     const safeScore = toNonNegativeInt(score);
     const safeCombo = toNonNegativeInt(maxCombo);
     const safeChain = toNonNegativeInt(bestChain);
+    const safeBoard = toNonNegativeInt(boardLevel);
     const prev = cache.stats.modes[modeId] || {
       bestScore: 0,
       bestCombo: 0,
       bestChain: 0,
+      bestBoard: 0,
       gamesPlayed: 0,
     };
     const isNewBest = safeScore > 0 && safeScore > prev.bestScore;
@@ -271,6 +263,7 @@ export function createStorage() {
       bestScore: Math.max(prev.bestScore, safeScore),
       bestCombo: Math.max(prev.bestCombo, safeCombo),
       bestChain: Math.max(prev.bestChain, safeChain),
+      bestBoard: Math.max(prev.bestBoard || 0, safeBoard),
       gamesPlayed: prev.gamesPlayed + 1,
     };
 

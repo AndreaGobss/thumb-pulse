@@ -28,10 +28,18 @@ const SWIPE_DIRECTIONS = [
  * modulando intervalli, approach time e frequenze tramite onde (Arcade) o scaling continuo (Hardcore)
  * e rispettando i toggle `mechanics` con ri-normalizzazione O(1) e fallback garantito ai tap singoli.
  */
-export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMode) {
-  let modeId = Object.prototype.hasOwnProperty.call(MODES, initialModeId)
-    ? initialModeId
-    : CONFIG.storage.defaultMode;
+function resolveClassicModeId(modeId) {
+  if (
+    Object.prototype.hasOwnProperty.call(MODES, modeId) &&
+    MODES[modeId]?.game === 'classic'
+  ) {
+    return modeId;
+  }
+  return 'zen';
+}
+
+export function createPatternGenerator(initialModeId = 'zen') {
+  let modeId = resolveClassicModeId(initialModeId);
   let nextTargetId = 1;
   let nextPairId = 1;
   let nextChainId = 1;
@@ -784,9 +792,7 @@ export function createPatternGenerator(initialModeId = CONFIG.storage.defaultMod
   }
 
   function reset(nextModeId = modeId) {
-    if (Object.prototype.hasOwnProperty.call(MODES, nextModeId)) {
-      modeId = nextModeId;
-    }
+    modeId = resolveClassicModeId(nextModeId);
     const mode = getMode();
     nextTargetId = 1;
     nextPairId = 1;

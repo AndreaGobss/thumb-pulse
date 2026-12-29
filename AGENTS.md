@@ -1,28 +1,31 @@
 # ThumbPulse — Invarianti architetturali
 
-## Stack e moduli
+## Stack e struttura dei moduli
 - HTML5 Canvas 2D, CSS e Vanilla JS ES Modules (`import`/`export`), zero dipendenze esterne.
-- Factory DI (`create*`): i moduli in `src/` importano al massimo `src/config.js` (`input.js` non importa nulla). Solo `src/main.js` fa da composition root. Niente dipendenze circolari né stato globale fuori dalle closure.
-- `sound-lab.html` e `target-lab.html` sono sandbox autonome: non creare dipendenze tra app e lab.
+- Architettura a due livelli con factory DI (`create*`) e stato incapsulato nelle closure (niente globali mutabili):
+  - `src/main.js`: composition root che inizializza i servizi condivisi, registra i game engine e collega UI, input e sessione.
+  - `src/core/`: servizi condivisi tra tutti i giochi (`session.js`, `stage.js`, `input.js`, `audio.js`, `effects.js`, `hud.js`, `storage.js`, `ui.js`). `input.js` non importa nulla; gli altri moduli core importano solo `src/config.js`.
+  - `src/games/<gioco>/`: ogni famiglia di gioco è isolata (`classic/` e `link-clear/`) e può importare i propri moduli interni (`engine.js`, `renderer.js`, `patterns.js` / `board.js`, `config.js`) oltre a `src/config.js`. Ogni engine espone un contratto uniforme verso `core/session.js` e `core/stage.js`.
+- `sound-lab.html` e `target-lab.html` restano sandbox autonome; `link-lab.html` monta direttamente i moduli reali di `src/games/link-clear/` e `src/core/` per tuning 1:1 senza duplicare logica.
 
 ## Configurazione e persistenza
-- Unica fonte di verità: `src/config.js`. 
-- Le partite leggono timing, pattern, combo, HP e onde da `MODES[modeId]` (`zen` / `arcade`); i blocchi top-level restano fallback/parametri comuni.
-- `src/storage.js` è l'unico modulo che tocca `localStorage` (con `try/catch`, fallback e sanitizzazione). Token UI condivisi iniettati da `ui.js` su `:root`.
+- Fonti di verità: `src/config.js` (`MODES` + `CONFIG` condiviso/Classic) e `src/games/link-clear/config.js` (`LINK_CONFIG` + `resolveLinkConfig` per LinkClear).
+- Ogni entry di `MODES` dichiara `game: 'classic' | 'link-clear'` (`zen`, `arcade`, `hardcore`, `linkFlow`, `linkClear`).
+- `src/core/storage.js` è l'unico modulo che tocca `localStorage` (con `try/catch`, fallback, sanitizzazione e retrocompatibilità dei campi storici Classic + `stats.modes[modeId]`). Token UI condivisi iniettati da `core/ui.js` su `:root`.
 
 ## Tempo, pausa e loop
-- Clock virtuale `gameTimeMs = Math.max(0, performance.now() - clockOffsetMs)`, azzerato a ogni `startGame`. `input.js` usa `performance.now()`; `game-loop.js` converte con `toGameTime`.
-- Clamp di `dt` e durate di pausa/countdown vanno sommati a `clockOffsetMs`; mai mutare retroattivamente i timestamp dei target in volo.
-- `patterns.getWaveSnapshot(gameTimeMs)` è pura; `approachTimeMs` va congelato sul target allo spawn.
+- Clock virtuale in `core/session.js`: `gameTimeMs = Math.max(0, performance.now() - clockOffsetMs)`, azzerato a ogni `startGame`. `core/input.js` usa `performance.now()`; `core/session.js` converte con `toGameTime`.
+- Clamp di `dt` e durate di pausa/countdown vanno sommati a `clockOffsetMs`; mai mutare retroattivamente i timestamp dei target/nodi attivi.
 - Auto-pausa su `visibilitychange` (hidden) e `window.blur` durante `playing` e countdown.
 
 ## Rendering, input e audio
-- Coordinate normalizzate `0..1`, spazio logico in pixel CSS, `ctx.setTransform(dpr, 0, 0, dpr, 0, 0)` con `maxDpr`. `safe-area-inset-top` misurato in `main.js` e passato al renderer.
-- Hitstop solo visivo (`getVisualNow()` nel renderer, con `recoverMs`) e shake isolato al mondo di gioco (mai sfondo, HUD o input). Comfort zone protetta da overlap di pulse/HUD.
-- Target mobile portrait a due pollici, touch-action: none e viewport lock (100dvh).
-- `#ui-layer` ha `pointer-events: none` di base (`auto` solo sui controlli attivi). Multi-touch via `pointerId`: max 1 target per `pointerdown`; double-tap con `armed` e due `pointerId` distinti; swipe con `swipePointerId` e `releaseTrackingSwipes()` su pausa/fine/menu.
-- Web Audio: unlock solo su gesto utente, nodi persistenti, `AudioContext` sospeso in pausa senza auto-resume improprio su `visibilitychange`. Haptics con feature-check e toggle.
-- Modalità: `zen` senza game over e con `soft` combo decay; `arcade` con HP, onde (`buildup`/`breather`) e game over a `HP <= 0`.
+- `core/stage.js` gestisce spazio logico in pixel CSS, `ctx.setTransform(dpr, 0, 0, dpr, 0, 0)` con `maxDpr` e `safe-area-inset-top` misurato in `main.js`.
+- Hitstop solo visivo (`effects.getVisualNow()` con `recoverMs`) e shake isolato al mondo di gioco (mai sfondo, HUD o input).
+- Target mobile portrait, `touch-action: none` e viewport lock (`100dvh`). `#ui-layer` ha `pointer-events: none` di base (`auto` solo sui controlli attivi).
+- Multi-touch via `pointerId`:
+  - **Classic**: max 1 target per `pointerdown`; double-tap con `armed` e due `pointerId` distinti; swipe con `swipePointerId`; burst-arc con lock per catena e test segmento-cerchio; `onPause` rilascia swipe/lock attivi. `patterns.getWaveSnapshot(gameTimeMs)` è pura e `approachTimeMs` è congelato sul target allo spawn. Modalità: `zen` (nessun game over, `soft` combo decay), `arcade` (HP + onde `buildup`/`breather`), `hardcore` (HP + scaling continuo fino a cap).
+  - **LinkClear**: input ibrido tap-tap (nodo armato) + drag continuo a 8 direzioni (ortogonali + diagonali) con backtracking + chiusura simultanea a due pollici; esplosione a cascata rapida, caduta gravitazionale con micro-squash su `dt` virtuale, compattazione orizzontale colonne in `Clear`, Loop chiuso bilanciato (min 6 nodi in 8 direzioni, 4 in ortogonale) con cap ricarica. Modalità: `linkFlow` (mosse con curva carica non lineare a soglia crescente, 5→6 colori, auto-shuffle anti-deadlock e Game Over a 0 mosse), `linkClear` (svuota griglia senza refill, passaggio di board se i nodi rimasti rientrano nella soglia).
+- Web Audio (`core/audio.js`): unlock solo su gesto utente, nodi persistenti, `AudioContext` sospeso in pausa senza auto-resume improprio su `visibilitychange`. Haptics con feature-check e toggle.
 
 ## Commenti
-- Commenti significativi dove la matematica o il timing non sono ovvi, e per descrivere i parametri in `src/config.js` (DPR, coordinate normalizzate, angoli, `pointerId`, `clockOffsetMs`, easing).
+- Commenti significativi dove la matematica o il timing non sono ovvi, e per descrivere i parametri in `src/config.js` e `src/games/link-clear/config.js` (DPR, coordinate normalizzate, angoli, `pointerId`, `clockOffsetMs`, gravità, easing).
