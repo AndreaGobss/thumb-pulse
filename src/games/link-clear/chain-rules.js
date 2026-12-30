@@ -244,7 +244,39 @@ export function resolveChainSpecialEffects(chain, board, cfg, options = {}) {
 }
 
 /**
- * Costruisce lo stato di anteprima live durante il drag (raggi Beam, archi Spark, blast Nova/Impatto, Loop target).
+ * Valuta la soglia di escalation (0 = base, 1 = Catena Forte, 2 = Super Catena / Climax)
+ * usando il criterio ibrido: massimo tra lunghezza catena manuale e nodi totali previsti/esplosi.
+ */
+export function computeChainEscalationTier({ manualLen = 0, totalNodes = 0, cfg } = {}) {
+  const esc = cfg?.chainEscalation;
+  if (!esc || !esc.enabled) {
+    return 0;
+  }
+
+  const t2 = esc.tier2;
+  if (
+    t2 &&
+    ((t2.minManualChain > 0 && manualLen >= t2.minManualChain) ||
+      (t2.minTotalNodes > 0 && totalNodes >= t2.minTotalNodes))
+  ) {
+    return 2;
+  }
+
+  const t1 = esc.tier1;
+  if (
+    t1 &&
+    ((t1.minManualChain > 0 && manualLen >= t1.minManualChain) ||
+      (t1.minTotalNodes > 0 && totalNodes >= t1.minTotalNodes))
+  ) {
+    return 1;
+  }
+
+  return 0;
+}
+
+/**
+ * Costruisce lo stato di anteprima live durante il drag (raggi Beam, archi Spark, blast Nova/Impatto,
+ * Loop target e stima esatta dei nodi totali che esploderanno per la valutazione delle soglie live).
  */
 export function buildLivePreview(chain, isLoopClosed, board, cfg, options = {}) {
   if (!chain || chain.length < 2) {
@@ -252,23 +284,34 @@ export function buildLivePreview(chain, isLoopClosed, board, cfg, options = {}) 
       specialPreview: null,
       loopTargetType: -1,
       loopPreviewCount: 0,
+      totalPreviewCount: chain ? chain.length : 0,
     };
   }
 
   const specialPreview = resolveChainSpecialEffects(chain, board, cfg, options);
+  let totalPreviewCount = specialPreview.blastNodeIds.size;
 
   if (isLoopClosed && cfg.rules.loopMode === 'clear-color') {
     const lastNormal = [...chain].reverse().find((n) => !n.special);
     const loopTargetType = lastNormal ? lastNormal.type : -1;
-    const loopPreviewCount =
-      loopTargetType >= 0 ? board.findAllOfType(loopTargetType).length : chain.length;
-    return { specialPreview, loopTargetType, loopPreviewCount };
+    let loopPreviewCount = chain.length;
+    if (loopTargetType >= 0) {
+      const sameColor = board.findAllOfType(loopTargetType);
+      loopPreviewCount = sameColor.length;
+      for (const n of sameColor) {
+        if (!specialPreview.blastNodeIds.has(n.id)) {
+          totalPreviewCount += 1;
+        }
+      }
+    }
+    return { specialPreview, loopTargetType, loopPreviewCount, totalPreviewCount };
   }
 
   return {
     specialPreview,
     loopTargetType: -1,
     loopPreviewCount: 0,
+    totalPreviewCount,
   };
 }
 

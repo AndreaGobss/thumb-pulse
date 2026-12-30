@@ -683,7 +683,17 @@ export function createLinkRenderer(getConfig) {
     return getTypeSpec(0, nodeB?.special || nodeA?.special).stroke;
   }
 
-  function drawChainLine(ctx, layout, chain, isLoopClosed, loopColor, pointerPx, now) {
+  function drawChainLine(
+    ctx,
+    layout,
+    chain,
+    isLoopClosed,
+    loopColor,
+    pointerPx,
+    now,
+    escalationTier = 0,
+    cfg = null
+  ) {
     if (!chain || chain.length === 0) return;
 
     const pts = chain.map((node) => cellCenterPx(node.visualX ?? node.col, node.visualY, layout));
@@ -691,6 +701,21 @@ export function createLinkRenderer(getConfig) {
     const tailColor = isLoopClosed
       ? loopColor
       : getTypeSpec(tailNode.type, tailNode.special).stroke;
+
+    const esc = cfg?.chainEscalation;
+    const escLive = Boolean(esc?.enabled && esc.liveVisual && escalationTier >= 1);
+    const lCfg = esc?.live || {};
+    const widthMul = !escLive
+      ? 1
+      : escalationTier >= 2
+        ? (lCfg.lineWidthMulTier2 ?? 1.32)
+        : (lCfg.lineWidthMulTier1 ?? 1.16);
+    const glowMul = !escLive
+      ? 1
+      : escalationTier >= 2
+        ? (lCfg.lineGlowMulTier2 ?? 1.5)
+        : (lCfg.lineGlowMulTier1 ?? 1.25);
+    const isHighTension = escLive && escalationTier >= 2;
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -707,15 +732,16 @@ export function createLinkRenderer(getConfig) {
         const cB = getChainSegmentColor(chain[i], chain[i + 1], isLoopClosed, loopColor);
 
         const grad = ctx.createLinearGradient(pA.x, pA.y, pB.x, pB.y);
-        grad.addColorStop(0, rgba(cA, isLoopClosed ? 0.56 : 0.42));
-        grad.addColorStop(1, rgba(cB, isLoopClosed ? 0.56 : 0.42));
+        const bodyAlpha = isLoopClosed ? 0.56 : isHighTension ? 0.54 : escLive ? 0.48 : 0.42;
+        grad.addColorStop(0, rgba(cA, bodyAlpha));
+        grad.addColorStop(1, rgba(cB, bodyAlpha));
 
         // Alone esterno morbido + corpo catena senza shadowBlur
-        const outerW = Math.max(6, layout.nodeRadius * 0.58);
+        const outerW = Math.max(6, layout.nodeRadius * 0.58 * widthMul);
         ctx.save();
-        ctx.globalAlpha = isLoopClosed ? 0.34 : 0.24;
+        ctx.globalAlpha = Math.min(0.55, (isLoopClosed ? 0.34 : 0.24) * glowMul);
         ctx.strokeStyle = grad;
-        ctx.lineWidth = outerW * (isLoopClosed ? 2.1 : 1.75);
+        ctx.lineWidth = outerW * (isLoopClosed || isHighTension ? 2.15 : 1.78);
         ctx.beginPath();
         ctx.moveTo(pA.x, pA.y);
         ctx.lineTo(pB.x, pB.y);
@@ -730,10 +756,10 @@ export function createLinkRenderer(getConfig) {
         ctx.stroke();
 
         const coreGrad = ctx.createLinearGradient(pA.x, pA.y, pB.x, pB.y);
-        coreGrad.addColorStop(0, isLoopClosed ? '#ffffff' : rgba(cA, 0.94));
-        coreGrad.addColorStop(1, isLoopClosed ? '#ffffff' : rgba(cB, 0.94));
+        coreGrad.addColorStop(0, isLoopClosed || isHighTension ? '#ffffff' : rgba(cA, 0.94));
+        coreGrad.addColorStop(1, isLoopClosed || isHighTension ? '#ffffff' : rgba(cB, 0.94));
         ctx.strokeStyle = coreGrad;
-        ctx.lineWidth = Math.max(2.6, layout.nodeRadius * 0.22);
+        ctx.lineWidth = Math.max(2.6, layout.nodeRadius * 0.22 * (isHighTension ? 1.18 : 1));
         ctx.beginPath();
         ctx.moveTo(pA.x, pA.y);
         ctx.lineTo(pB.x, pB.y);
@@ -752,10 +778,10 @@ export function createLinkRenderer(getConfig) {
         const ex = last.x + (dx / dist) * clamped;
         const ey = last.y + (dy / dist) * clamped;
         const grad = ctx.createLinearGradient(last.x, last.y, ex, ey);
-        grad.addColorStop(0, rgba(tailColor, 0.72));
+        grad.addColorStop(0, rgba(tailColor, isHighTension ? 0.85 : 0.72));
         grad.addColorStop(1, rgba(tailColor, 0.12));
         ctx.strokeStyle = grad;
-        ctx.lineWidth = Math.max(2.2, layout.nodeRadius * 0.2);
+        ctx.lineWidth = Math.max(2.2, layout.nodeRadius * 0.2 * widthMul);
         ctx.beginPath();
         ctx.moveTo(last.x, last.y);
         ctx.lineTo(ex, ey);
@@ -763,32 +789,224 @@ export function createLinkRenderer(getConfig) {
       }
     }
 
-    // Impulso luminoso che scorre lungo la catena selezionata
+    // Impulsi luminosi che scorrono lungo la catena selezionata (1 base, 2 in Tier 1, 3 in Tier 2)
     if (pts.length >= 2) {
-      const cycle = 0.85;
-      const flowT = ((now / 1000) % cycle) / cycle;
-      const segFloat = flowT * (pts.length - 1);
-      const segIdx = Math.min(pts.length - 2, Math.floor(segFloat));
-      const localT = segFloat - segIdx;
-      const pA = pts[segIdx];
-      const pB = pts[segIdx + 1];
-      const px = pA.x + (pB.x - pA.x) * localT;
-      const py = pA.y + (pB.y - pA.y) * localT;
+      const cycle = !escLive
+        ? 0.85
+        : escalationTier >= 2
+          ? (lCfg.flowCycleSecTier2 ?? 0.52)
+          : (lCfg.flowCycleSecTier1 ?? 0.68);
+      const pulseCount = !escLive
+        ? 1
+        : Math.max(
+            1,
+            Math.round(
+              escalationTier >= 2 ? (lCfg.flowPulsesTier2 ?? 3) : (lCfg.flowPulsesTier1 ?? 2)
+            )
+          );
+      const baseT = ((now / 1000) % cycle) / cycle;
+      const dotR = Math.max(2.5, layout.nodeRadius * (isHighTension ? 0.21 : 0.18));
 
-      const dotR = Math.max(2.5, layout.nodeRadius * 0.18);
-      const pulseAlpha = Math.sin(flowT * Math.PI);
-      ctx.fillStyle = rgba(tailColor, pulseAlpha * 0.35);
-      ctx.beginPath();
-      ctx.arc(px, py, dotR * 2.2, 0, Math.PI * 2);
-      ctx.fill();
+      for (let k = 0; k < pulseCount; k += 1) {
+        const flowT = (baseT + k / pulseCount) % 1;
+        const segFloat = flowT * (pts.length - 1);
+        const segIdx = Math.min(pts.length - 2, Math.floor(segFloat));
+        const localT = segFloat - segIdx;
+        const pA = pts[segIdx];
+        const pB = pts[segIdx + 1];
+        const px = pA.x + (pB.x - pA.x) * localT;
+        const py = pA.y + (pB.y - pA.y) * localT;
 
-      ctx.fillStyle = rgba('#ffffff', pulseAlpha * 0.92);
-      ctx.beginPath();
-      ctx.arc(px, py, dotR, 0, Math.PI * 2);
-      ctx.fill();
+        const pulseAlpha = Math.sin(flowT * Math.PI);
+        ctx.fillStyle = rgba(tailColor, pulseAlpha * (isHighTension ? 0.48 : 0.35));
+        ctx.beginPath();
+        ctx.arc(px, py, dotR * (isHighTension ? 2.6 : 2.2), 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = rgba('#ffffff', pulseAlpha * (isHighTension ? 0.98 : 0.92));
+        ctx.beginPath();
+        ctx.arc(px, py, dotR, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     ctx.restore();
+  }
+
+  /**
+   * Traccia 4 parentesi neon minimaliste lungo gli angoli del frame arrotondato del board (Tier 2 live).
+   * Zero shadowBlur: due passate alpha pulite allineate al raggio d'angolo 22px.
+   */
+  function drawCornerBrackets(ctx, x, y, w, h, cornerR, armLen, color, alpha) {
+    const traceCorners = () => {
+      // Top-left
+      ctx.beginPath();
+      ctx.moveTo(x, y + cornerR + armLen);
+      ctx.lineTo(x, y + cornerR);
+      ctx.arcTo(x, y, x + cornerR, y, cornerR);
+      ctx.lineTo(x + cornerR + armLen, y);
+      // Top-right
+      ctx.moveTo(x + w - cornerR - armLen, y);
+      ctx.lineTo(x + w - cornerR, y);
+      ctx.arcTo(x + w, y, x + w, y + cornerR, cornerR);
+      ctx.lineTo(x + w, y + cornerR + armLen);
+      // Bottom-right
+      ctx.moveTo(x + w, y + h - cornerR - armLen);
+      ctx.lineTo(x + w, y + h - cornerR);
+      ctx.arcTo(x + w, y + h, x + w - cornerR, y + h, cornerR);
+      ctx.lineTo(x + w - cornerR - armLen, y + h);
+      // Bottom-left
+      ctx.moveTo(x + cornerR + armLen, y + h);
+      ctx.lineTo(x + cornerR, y + h);
+      ctx.arcTo(x, y + h, x, y + h - cornerR, cornerR);
+      ctx.lineTo(x, y + h - cornerR - armLen);
+    };
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    ctx.globalAlpha = alpha * 0.28;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 6.5;
+    traceCorners();
+    ctx.stroke();
+
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.4;
+    traceCorners();
+    ctx.stroke();
+
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.1;
+    traceCorners();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Effetti perimetrali sul frame della griglia per escalation LIVE (bordo neon, angoli Tier 2,
+   * pulse di passaggio soglia) e RELEASE (flash bordo + lieve bagliore interno Tier 2).
+   */
+  function drawBoardEscalationFrame(ctx, layout, state, cfg, now) {
+    const esc = cfg.chainEscalation;
+    if (!esc || !esc.enabled) return;
+
+    const { boardX: x, boardY: y, boardW: w, boardH: h } = layout;
+    const cornerR = 22;
+
+    // 1. Tensione live durante il drag (Tier 1 bordo energizzato, Tier 2 bordo + parentesi angolari)
+    const liveTier = state.liveEscalationTier || 0;
+    if (esc.liveVisual && liveTier >= 1 && state.activeChain?.length >= 2) {
+      const lCfg = esc.live || {};
+      const lastNormal = [...state.activeChain].reverse().find((n) => !n.special);
+      const accent = state.activeBuffs?.surge
+        ? cfg.juice.surgeColor || '#fb7185'
+        : state.isLoopClosed
+          ? cfg.juice.loopGlow
+          : getTypeSpec(lastNormal?.type ?? 0, lastNormal ? null : state.activeChain[0].special)
+              .stroke;
+
+      const wave = 0.82 + 0.18 * Math.sin(now * (liveTier >= 2 ? 0.011 : 0.008));
+      const baseAlpha =
+        (liveTier >= 2 ? (lCfg.frameRimAlphaTier2 ?? 0.72) : (lCfg.frameRimAlphaTier1 ?? 0.42)) *
+        wave;
+
+      ctx.save();
+      traceRoundedRect(ctx, x, y, w, h, cornerR);
+      ctx.globalAlpha = baseAlpha * 0.3;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = liveTier >= 2 ? 7 : 5;
+      ctx.stroke();
+
+      ctx.globalAlpha = baseAlpha;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = liveTier >= 2 ? 2.1 : 1.6;
+      ctx.stroke();
+      ctx.restore();
+
+      if (liveTier >= 2) {
+        const bracketAlpha = (lCfg.cornerBracketAlphaTier2 ?? 0.9) * wave;
+        const armLen = Math.max(12, Math.min(22, layout.cellSize * 0.42));
+        drawCornerBrackets(ctx, x, y, w, h, cornerR, armLen, accent, bracketAlpha);
+      }
+    }
+
+    // 2. Pulse espansivo sul perimetro al momento esatto del superamento soglia live
+    const tp = state.thresholdPulse;
+    if (esc.liveVisual && tp) {
+      const dur = esc.live?.thresholdPulseDurationMs ?? 320;
+      const age = now - tp.startedAt;
+      if (age >= 0 && age < dur) {
+        const t = age / dur;
+        const eased = 1 - (1 - t) ** 3;
+        const fade = (1 - t) ** 1.45;
+        const pad = eased * (tp.tier >= 2 ? 12 : 8);
+
+        ctx.save();
+        traceRoundedRect(ctx, x - pad, y - pad, w + pad * 2, h + pad * 2, cornerR + pad * 0.7);
+        ctx.globalAlpha = fade * (tp.tier >= 2 ? 0.72 : 0.52);
+        ctx.strokeStyle = tp.color || cfg.juice.loopGlow;
+        ctx.lineWidth = (tp.tier >= 2 ? 3.0 : 2.2) * (0.4 + 0.6 * fade);
+        ctx.stroke();
+
+        if (tp.tier >= 2) {
+          traceRoundedRect(ctx, x, y, w, h, cornerR);
+          ctx.globalAlpha = fade * 0.45;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    // 3. Bagliore pulito del frame allo scoppio finale della cascata (release Tier 1 / Tier 2)
+    const bf = state.boardFlash;
+    if (esc.releaseVisual && bf) {
+      const age = now - bf.startedAt;
+      if (age >= 0 && age < bf.durationMs) {
+        const t = age / bf.durationMs;
+        const fade = (1 - t) ** 1.6;
+        const isClimax = bf.tier >= 2;
+
+        // Lieve wash radiale interno al board (solo Tier 2, decadimento rapido)
+        if (isClimax && bf.innerWashAlpha > 0 && age < bf.innerWashDurationMs) {
+          const wt = age / bf.innerWashDurationMs;
+          const wFade = (1 - wt) ** 1.7;
+          ctx.save();
+          traceRoundedRect(ctx, x, y, w, h, cornerR);
+          ctx.globalAlpha = bf.innerWashAlpha * wFade;
+          ctx.fillStyle = bf.color;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.save();
+        traceRoundedRect(ctx, x, y, w, h, cornerR);
+        ctx.globalAlpha = fade * bf.alpha * 0.34;
+        ctx.strokeStyle = bf.color;
+        ctx.lineWidth = isClimax ? 9 : 6;
+        ctx.stroke();
+
+        ctx.globalAlpha = fade * bf.alpha;
+        ctx.strokeStyle = bf.color;
+        ctx.lineWidth = isClimax ? 2.8 : 2.0;
+        ctx.stroke();
+
+        if (isClimax) {
+          const exp = (1 - (1 - t) ** 3) * 14;
+          traceRoundedRect(ctx, x - exp, y - exp, w + exp * 2, h + exp * 2, cornerR + exp * 0.65);
+          ctx.globalAlpha = fade * 0.55;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.6 * fade;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
   }
 
   /** Disegna i 3 nodi speciali usando corpi/halo pre-cachati (zero shadowBlur per frame). */
@@ -940,7 +1158,16 @@ export function createLinkRenderer(getConfig) {
     now,
     cfg,
     dpr,
-    { isSelected, isArmed, isLoopTarget, isBlastTarget, dimmed, beamAngleRad }
+    {
+      isSelected,
+      isArmed,
+      isLoopTarget,
+      isBlastTarget,
+      dimmed,
+      softAlpha = 1,
+      highTensionAura = false,
+      beamAngleRad,
+    }
   ) {
     if (node.special) {
       drawSpecialNode(ctx, node, layout, now, cfg, dpr, { isSelected, isArmed, beamAngleRad });
@@ -966,6 +1193,7 @@ export function createLinkRenderer(getConfig) {
       sprite &&
       variant === 'idle' &&
       !dimmed &&
+      softAlpha >= 0.999 &&
       scaleX === 1 &&
       scaleY === 1
     ) {
@@ -986,6 +1214,7 @@ export function createLinkRenderer(getConfig) {
     ctx.translate(x, y);
     ctx.scale(scaleX * boostScale, scaleY * boostScale);
     if (dimmed) ctx.globalAlpha = 0.36;
+    else if (softAlpha < 0.999) ctx.globalAlpha = softAlpha;
 
     if (isArmed || isLoopTarget || isBlastTarget) {
       const pulse = 1 + Math.sin(now * 0.011) * 0.06;
@@ -997,6 +1226,15 @@ export function createLinkRenderer(getConfig) {
       ctx.lineWidth = 2;
       traceNodeShape(ctx, spec.shape, r * 1.24 * pulse);
       ctx.stroke();
+    } else if (highTensionAura) {
+      const auraAlpha = cfg.chainEscalation?.live?.tier2NodeAuraAlpha ?? 0.48;
+      if (auraAlpha > 0.01) {
+        const pulse = 1 + Math.sin(now * 0.014 + (node.col + node.row) * 0.4) * 0.05;
+        ctx.strokeStyle = rgba(spec.stroke, auraAlpha);
+        ctx.lineWidth = 1.65;
+        traceNodeShape(ctx, spec.shape, r * 1.24 * pulse);
+        ctx.stroke();
+      }
     }
 
     if (sprite) {
@@ -1116,15 +1354,42 @@ export function createLinkRenderer(getConfig) {
 
     if (!text) return;
 
+    const esc = cfg.chainEscalation;
+    const escLive = Boolean(esc?.enabled && esc.liveVisual);
+    const liveTier = chain && chain.length >= 2 ? state.liveEscalationTier || 0 : 0;
+    if (escLive && liveTier >= 1) {
+      const marker = liveTier >= 2 ? '✦ ' : '◆ ';
+      text = `${marker}${text}`;
+    }
+
+    let pillScale = 1;
+    const tp = state.thresholdPulse;
+    if (escLive && tp && chain && chain.length >= 2) {
+      const bumpDur = esc.live?.pillBumpDurationMs ?? 220;
+      const age = state.now - tp.startedAt;
+      if (age >= 0 && age < bumpDur) {
+        const t = age / bumpDur;
+        const targetScale =
+          tp.tier >= 2
+            ? (esc.live?.pillBumpScaleTier2 ?? 1.18)
+            : (esc.live?.pillBumpScaleTier1 ?? 1.1);
+        pillScale = 1 + (targetScale - 1) * Math.sin(t * Math.PI) * (1 - t * 0.25);
+      }
+    }
+
     const pillY = layout.boardY - 16;
     const cx = layout.boardX + layout.boardW / 2;
 
     ctx.save();
+    ctx.translate(cx, pillY);
+    if (pillScale !== 1) {
+      ctx.scale(pillScale, pillScale);
+    }
     ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = accent;
-    ctx.fillText(text, cx, pillY);
+    ctx.fillText(text, 0, 0);
     ctx.restore();
   }
 
@@ -1146,6 +1411,13 @@ export function createLinkRenderer(getConfig) {
     const preview = state.specialPreview || null;
     const blastIds = preview?.blastNodeIds || null;
     const beamAnglesById = preview?.beamAnglesById || null;
+    const liveEscalationTier = state.liveEscalationTier || 0;
+    const esc = cfg.chainEscalation;
+    const escLiveEnabled = Boolean(esc?.enabled && esc.liveVisual);
+    const tier2SoftAlpha =
+      escLiveEnabled && liveEscalationTier >= 2
+        ? (esc.live?.tier2NonChainNodeAlpha ?? 0.85)
+        : 1;
 
     const loopClearType =
       state.isLoopClosed && cfg.rules.loopMode === 'clear-color' && activeChain.length > 0
@@ -1178,7 +1450,9 @@ export function createLinkRenderer(getConfig) {
       Boolean(state.isLoopClosed),
       cfg.juice.loopGlow,
       state.dragPointerPx,
-      visualNow
+      visualNow,
+      liveEscalationTier,
+      cfg
     );
 
     // 3. Tutti i nodi (normali e speciali)
@@ -1195,6 +1469,9 @@ export function createLinkRenderer(getConfig) {
         const isBlastTarget = Boolean(blastIds && blastIds.has(node.id) && !isSelected);
         const dimmed =
           loopClearType !== null && !isLoopTarget && !isSelected && !isBlastTarget;
+        const softAlpha =
+          !dimmed && !isSelected && !isBlastTarget && !isLoopTarget ? tier2SoftAlpha : 1;
+        const highTensionAura = escLiveEnabled && liveEscalationTier >= 2 && isSelected;
         const beamAngleRad = beamAnglesById ? beamAnglesById.get(node.id) : undefined;
 
         drawNode(ctx, node, layout, visualNow, cfg, dpr, {
@@ -1203,6 +1480,8 @@ export function createLinkRenderer(getConfig) {
           isLoopTarget,
           isBlastTarget,
           dimmed,
+          softAlpha,
+          highTensionAura,
           beamAngleRad,
         });
       }
@@ -1213,6 +1492,9 @@ export function createLinkRenderer(getConfig) {
     }
 
     ctx.restore();
+
+    // 4. Effetti perimetrali sul frame della griglia (tensione live + pulse soglia + flash release)
+    drawBoardEscalationFrame(ctx, layout, state, cfg, visualNow);
 
     drawChainPreviewPill(ctx, layout, { ...state, now: visualNow }, cfg);
   }

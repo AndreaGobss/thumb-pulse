@@ -229,6 +229,108 @@ export const LINK_CONFIG = {
     impactColor: '#facc15',
   },
 
+  // Escalation audiovisiva & aptica su catene lunghe / grandi esplosioni (2 soglie distinte).
+  // Tutti i parametri (soglie, visivi live/release, audio, pattern aptici) sono regolabili e disattivabili da qui.
+  chainEscalation: {
+    enabled: true, // master toggle
+    liveVisual: true, // tensione live su linea catena, frame griglia e pillola durante il drag
+    releaseVisual: true, // onde d'urto, corona geometrica, glint e pulse perimetrale allo scoppio
+    audio: true, // cue di aggancio soglia durante il drag + bloom armonico allo scoppio
+    haptics: true, // pattern aptici dedicati per drag, soglie e release
+
+    // Soglia 1 ("Catena Forte"): scatta se catena manuale >= minManualChain OPPURE nodi totali >= minTotalNodes
+    tier1: {
+      minManualChain: 6,
+      minTotalNodes: 9,
+    },
+    // Soglia 2 ("Super Catena / Climax"): scatta su catene lunghe o esplosioni ~25% della griglia
+    tier2: {
+      minManualChain: 10, // in Clear (preset linkClear) scende a 9 per compensare assenza speciali e 6 colori
+      minTotalNodes: 14,
+    },
+
+    // Effetti visivi LIVE durante il drag (zero shadowBlur: tratti stratificati a 120Hz)
+    live: {
+      lineWidthMulTier1: 1.16, // aumento spessore corpo catena su Tier 1
+      lineWidthMulTier2: 1.32, // aumento spessore corpo catena su Tier 2
+      lineGlowMulTier1: 1.25, // intensità alone esterno catena su Tier 1
+      lineGlowMulTier2: 1.5, // intensità alone esterno catena su Tier 2
+      flowPulsesTier1: 2, // impulsi luminosi contemporanei lungo i segmenti (base = 1)
+      flowPulsesTier2: 3,
+      flowCycleSecTier1: 0.68, // ciclo scorrimento impulso più vivace (base = 0.85s)
+      flowCycleSecTier2: 0.52,
+      frameRimAlphaTier1: 0.42, // luminosità bordo frame griglia energizzato (Tier 1)
+      frameRimAlphaTier2: 0.72, // luminosità bordo frame griglia energizzato (Tier 2)
+      cornerBracketAlphaTier2: 0.9, // parentesi neon agli angoli del frame griglia (Tier 2)
+      thresholdPulseDurationMs: 320, // durata pulse perimetrale al passaggio soglia
+      tier2NonChainNodeAlpha: 0.85, // leggero dimming selettivo nodi fuori catena/blast in Tier 2 (1 = off)
+      tier2NodeAuraAlpha: 0.48, // sottile anello pulsante sui nodi agganciati in Tier 2
+      pillBumpScaleTier1: 1.1, // micro scale-bump sulla pillola testo sopra la griglia (Tier 1)
+      pillBumpScaleTier2: 1.18, // micro scale-bump sulla pillola testo sopra la griglia (Tier 2)
+      pillBumpDurationMs: 220,
+    },
+
+    // Effetti visivi RELEASE sull'ultimo pop della cascata
+    release: {
+      shockwaveDurationMsTier1: 360, // durata onda d'urto circolare Tier 1
+      shockwaveDurationMsTier2: 460, // durata onda d'urto primaria Tier 2
+      shockwaveRadiusMulTier1: 2.8, // raggio massimo in multipli di nodeRadius (Tier 1)
+      shockwaveRadiusMulTier2: 4.1, // raggio massimo in multipli di nodeRadius (Tier 2)
+      secondaryWaveDelayMs: 55, // ritardo della seconda onda d'urto in Tier 2
+      spokesTier1: 8, // micro-raggi geometrici nitidi sul punto finale (Tier 1)
+      glintCountTier2: 12, // scintille radiali a segmento corto (Tier 2)
+      glintDurationMs: 420,
+      glintDistanceMul: 3.1, // corsa particelle glint in multipli di nodeRadius
+      polygonSidesTier2: 6, // corona geometrica neon (esagono) in espansione (Tier 2)
+      polygonDurationMs: 420,
+      boardFlashDurationMsTier1: 280, // bagliore pulito sul bordo del frame griglia (Tier 1)
+      boardFlashAlphaTier1: 0.55,
+      boardFlashDurationMsTier2: 420, // bagliore sul bordo del frame griglia (Tier 2)
+      boardFlashAlphaTier2: 0.85,
+      boardInnerWashAlphaTier2: 0.1, // leggero bagliore radiale interno al board (Tier 2)
+      boardInnerWashDurationMs: 185,
+      outerPulseEnabledTier2: true, // pulse neon sui bordi laterali esterni stile milestone (Tier 2)
+      outerPulseDurationMs: 420,
+      shakeScaleTier1: 0.82, // moltiplicatore intensità screen shake (Tier 1)
+      shakeScaleTier2: 1.15, // moltiplicatore intensità screen shake (Tier 2)
+      hitstopMsTier1: 22, // micro-hitstop visivo su Tier 1 (ms, 0 = off)
+      hitstopMsTier2: 34, // micro-hitstop visivo su Tier 2 (ms, 0 = off)
+      hitstopRecoverMs: 40, // riallineamento fluido post-hitstop (ms)
+      climaxLabelColor: '#fef08a', // accento oro morbido sulla label punteggio Tier 2
+    },
+
+    // Parametri audio per le primitive generiche di core/audio.js (scala pentatonica Sol maggiore calda)
+    audioParams: {
+      liveStepHarmonicGainTier1: 0.08, // sottile rinforzo tonale sui passi sopra Soglia 1
+      liveStepHarmonicGainTier2: 0.13, // rinforzo tonale sui passi sopra Soglia 2
+      liveStepDelaySendTier2: 0.14, // lieve invio al bus delay persistente sopra Soglia 2
+      thresholdCueGainTier1: 0.22, // volume cue "harmonic lock" al passaggio 0 -> 1
+      thresholdCueGainTier2: 0.3, // volume bicordo caldo al passaggio -> 2
+      thresholdCueLowpassHz: 1100,
+      thresholdSubGainTier2: 0.16, // leggero sub-thump morbido al passaggio -> 2
+      releaseGainTier1: 0.26, // quinta calda allo scoppio finale Tier 1
+      releaseSubGainTier1: 0.22, // sub-thump dry allo scoppio finale Tier 1
+      releaseLowpassHzTier1: 1080,
+      releaseDelaySendTier1: 0.22,
+      releaseGainTier2: 0.34, // triade "Creamy Bloom" a 3 note allo scoppio finale Tier 2
+      releaseSubGainTier2: 0.3, // sub-bloom profondo dry allo scoppio finale Tier 2
+      releaseLowpassHzTier2: 1260,
+      releaseNoteStepMsTier2: 34, // arpeggio stretto tra le 3 note del bloom
+      releaseDelaySendTier2: 0.32,
+      releaseShimmerGainTier2: 0.18, // micro-shimmer percussivo cremoso su Tier 2
+    },
+
+    // Pattern aptici in ms (numero singolo o array [vibra, pausa, vibra, ...]) — regolabili da qui
+    hapticsParams: {
+      stepTier1Ms: 5, // micro-tick passo drag quando sei già in Tier 1
+      stepTier2Ms: 6, // micro-tick passo drag quando sei già in Tier 2
+      thresholdUpTier1: [5, 16, 7], // aggancio Soglia 1 durante il drag
+      thresholdUpTier2: [6, 14, 6, 14, 10], // aggancio Soglia 2 durante il drag
+      releaseTier1: [6, 14, 10], // esplosione finale cascata Tier 1
+      releaseTier2: [8, 16, 10, 18, 16], // esplosione finale cascata Tier 2 (Climax)
+    },
+  },
+
   // Palette forme + colori abbinati (6 tipi ben distinti anche per daltonici)
   types: [
     { id: 0, name: 'Ciano', shape: 'circle', stroke: '#38bdf8', fill: 'rgba(56, 189, 248, 0.26)' },
@@ -261,9 +363,30 @@ export const LINK_CONFIG = {
         maxColorCount: 6,
         unlockExtraColorAtTier: 0,
       },
+      chainEscalation: {
+        tier2: {
+          minManualChain: 9, // a 6 colori senza speciali/clear-color una catena da 9+ è già climax
+        },
+      },
     },
   },
 };
+
+function mergeChainEscalation(base, presetPart, ovPart) {
+  const p = presetPart || {};
+  const o = ovPart || {};
+  return {
+    ...base,
+    ...p,
+    ...o,
+    tier1: { ...base.tier1, ...(p.tier1 || {}), ...(o.tier1 || {}) },
+    tier2: { ...base.tier2, ...(p.tier2 || {}), ...(o.tier2 || {}) },
+    live: { ...base.live, ...(p.live || {}), ...(o.live || {}) },
+    release: { ...base.release, ...(p.release || {}), ...(o.release || {}) },
+    audioParams: { ...base.audioParams, ...(p.audioParams || {}), ...(o.audioParams || {}) },
+    hapticsParams: { ...base.hapticsParams, ...(p.hapticsParams || {}), ...(o.hapticsParams || {}) },
+  };
+}
 
 export function resolveLinkConfig(modeId = 'linkFlow', overrides = null) {
   const preset = LINK_CONFIG.presets[modeId] || LINK_CONFIG.presets.linkFlow;
@@ -280,6 +403,11 @@ export function resolveLinkConfig(modeId = 'linkFlow', overrides = null) {
     scoring: { ...LINK_CONFIG.scoring, ...(preset.scoring || {}), ...(ov.scoring || {}) },
     animation: { ...LINK_CONFIG.animation, ...(preset.animation || {}), ...(ov.animation || {}) },
     juice: { ...LINK_CONFIG.juice, ...(preset.juice || {}), ...(ov.juice || {}) },
+    chainEscalation: mergeChainEscalation(
+      LINK_CONFIG.chainEscalation,
+      preset.chainEscalation,
+      ov.chainEscalation
+    ),
     types: LINK_CONFIG.types,
   };
 }

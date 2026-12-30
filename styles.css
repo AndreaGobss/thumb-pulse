@@ -1206,3 +1206,234 @@ body {
   color: var(--text-secondary);
   border-color: var(--ui-border-subtle);
 }
+
+/* ---------- Adattamento responsive (telefoni compatti, stretti, landscape e desktop) ---------- */
+
+/* Feedback hover delicato solo su dispositivi con cursore (desktop) */
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn:hover {
+    background: var(--ui-surface-elevated);
+    border-color: color-mix(in srgb, var(--mode-accent) 42%, rgba(255, 255, 255, 0.16));
+    color: var(--text-primary);
+  }
+
+  .family-seg:not(.is-active):hover {
+    color: rgba(248, 250, 252, 0.9);
+  }
+
+  .mode-chip[aria-checked="false"]:hover {
+    border-color: color-mix(in srgb, var(--chip-accent) 40%, rgba(255, 255, 255, 0.14));
+    color: var(--text-primary);
+  }
+
+  .btn-primary:hover {
+    filter: brightness(1.06);
+  }
+
+  .btn-secondary:hover,
+  .btn-ghost:hover {
+    border-color: rgba(255, 255, 255, 0.22);
+    color: var(--text-primary);
+  }
+}
+
+/* Telefoni compatti in altezza (es. iPhone SE o browser mobile con barre alte) */
+@media (max-height: 700px) {
+  :root {
+    --brand-font-size: clamp(2.15rem, 10.5vw, 2.9rem);
+    --emblem-size: clamp(104px, 18dvh, 140px);
+    --family-switch-height: 50px;
+  }
+
+  .menu-overlay {
+    padding-top: calc(var(--safe-top) + 12px);
+    padding-bottom: calc(var(--safe-bottom) + 16px);
+  }
+
+  .menu-bg-orbits {
+    padding-bottom: clamp(56px, 12dvh, 100px);
+  }
+
+  .menu-hero {
+    gap: clamp(10px, 2dvh, 18px);
+    padding-bottom: 2px;
+  }
+
+  .emblem-stage {
+    gap: 10px;
+  }
+
+  .mode-info-strip {
+    min-height: 44px;
+    gap: 5px;
+  }
+
+  .menu-dock {
+    gap: 8px;
+    padding-bottom: 0;
+  }
+
+  .mode-chip {
+    height: 42px;
+    font-size: 0.86rem;
+  }
+
+  .menu-dock .btn-lg {
+    min-height: 48px;
+  }
+
+  .panel {
+    padding: 18px 16px 16px;
+    gap: 14px;
+    max-height: 100%;
+    overflow-y: auto;
+  }
+}
+
+/* Schermi molto bassi */
+@media (max-height: 580px) {
+  :root {
+    --brand-font-size: clamp(1.85rem, 8.5vw, 2.4rem);
+    --emblem-size: clamp(78px, 15dvh, 104px);
+    --family-switch-height: 44px;
+  }
+
+  .brand-tagline {
+    margin-top: 6px;
+    font-size: 0.86rem;
+  }
+
+  .mode-info-strip {
+    min-height: 36px;
+  }
+
+  .mode-chip {
+    height: 38px;
+  }
+
+  .menu-dock .btn-lg {
+    min-height: 44px;
+  }
+}
+
+/* Telefoni molto stretti (<= 350px) */
+@media (max-width: 350px) {
+  .menu-overlay {
+    padding-left: calc(var(--safe-left) + 14px);
+    padding-right: calc(var(--safe-right) + 14px);
+  }
+
+  .family-seg {
+    font-size: 0.94rem;
+    gap: 7px;
+  }
+
+  .mode-chips {
+    gap: 6px;
+  }
+
+  .mode-chip {
+    padding: 0 6px;
+    gap: 5px;
+    font-size: 0.8rem;
+  }
+}
+
+/* Desktop e schermi grandi: raccoglie Hero e Dock al centro evitando vuoti verticali eccessivi */
+@media (min-width: 768px) and (min-height: 640px) {
+  .menu-overlay {
+    justify-content: center;
+    gap: clamp(28px, 4.8dvh, 48px);
+  }
+
+  .menu-topbar {
+    position: absolute;
+    top: calc(var(--safe-top) + 22px);
+    right: calc(var(--safe-right) + 24px);
+    width: auto;
+    max-width: none;
+  }
+
+  .menu-hero {
+    max-width: 440px;
+    margin: 0;
+    padding-bottom: 0;
+  }
+
+  .menu-dock {
+    max-width: 440px;
+    padding-bottom: 0;
+  }
+
+  .menu-bg-orbits {
+    padding-bottom: clamp(120px, 18dvh, 190px);
+  }
+
+  .menu-bg-orbits svg {
+    width: clamp(380px, 42vw, 480px);
+  }
+}
+
+/* Landscape compatto (telefono ruotato o finestra bassa e larga): 2 colonne Hero | Dock */
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 560px) {
+  :root {
+    --brand-font-size: clamp(2rem, 4.6vw, 2.75rem);
+    --emblem-size: clamp(86px, 28dvh, 132px);
+    --family-switch-height: 46px;
+  }
+
+  .menu-overlay {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    justify-items: center;
+    column-gap: clamp(20px, 4vw, 48px);
+    padding:
+      calc(var(--safe-top) + 14px)
+      calc(var(--safe-right) + 28px)
+      calc(var(--safe-bottom) + 14px)
+      calc(var(--safe-left) + 28px);
+  }
+
+  .menu-topbar {
+    position: absolute;
+    top: calc(var(--safe-top) + 12px);
+    right: calc(var(--safe-right) + 16px);
+    width: auto;
+    max-width: none;
+  }
+
+  .menu-bg-orbits {
+    padding-bottom: 0;
+  }
+
+  .menu-hero {
+    max-width: 340px;
+    margin: 0;
+    gap: 12px;
+    padding-bottom: 0;
+  }
+
+  .emblem-stage {
+    gap: 10px;
+  }
+
+  .mode-info-strip {
+    min-height: 40px;
+    gap: 5px;
+  }
+
+  .menu-dock {
+    max-width: 360px;
+    gap: 9px;
+    padding-bottom: 0;
+  }
+
+  .mode-chip {
+    height: 42px;
+  }
+
+  .menu-dock .btn-lg {
+    min-height: 46px;
+  }
+}

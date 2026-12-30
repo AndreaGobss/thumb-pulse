@@ -444,6 +444,7 @@ export function createAudio(initialSettings = {}) {
     grade = 'good',
     combo = 1,
     isComplete = false,
+    skipCompleteChime = false,
     modeId = 'arcade',
   } = {}) {
     if (!canPlay()) return;
@@ -536,7 +537,7 @@ export function createAudio(initialSettings = {}) {
     }
 
     // 3. Chiusura morbida "creamy bloom" al completamento senza miss: sub-thump tattile + quinta calda
-    if (isComplete) {
+    if (isComplete && !skipCompleteChime) {
       const isZen = modeId === 'zen';
       const modeScale = bCfg.modeChimeScale?.[modeId] ?? 1;
       const chimePeak = (v.burstChime ?? 0.28) * modeScale;
@@ -622,24 +623,272 @@ export function createAudio(initialSettings = {}) {
   }
 
   /**
-   * Micro-click tattile durante il trascinamento di una catena LinkClear:
+   * Micro-click tattile durante il trascinamento di una catena:
    * pitch delicatamente ascendente nodo dopo nodo, oppure leggermente più basso su backtrack.
+   * Su tier >= 1 aggiunge un leggero corpo armonico caldo (pentatonica filtrata) e su tier >= 2
+   * un lieve invio al bus delay persistente.
    */
-  function playLinkStep(stepIndex = 0, isBacktrack = false) {
+  function playLinkStep(stepIndex = 0, isBacktrack = false, options = null) {
     if (!canPlay()) return;
 
     master.gain.value = masterVolume;
     const clampedStep = Math.max(0, Math.min(12, stepIndex));
+    const tier = !isBacktrack && options?.tier ? options.tier : 0;
     const pitchMul = isBacktrack ? 0.78 : 0.86 + clampedStep * 0.042;
-    const gainMul = isBacktrack ? cfg.volumes.arm * 0.85 : cfg.volumes.arm * 1.15;
+    const gainMul = isBacktrack
+      ? cfg.volumes.arm * 0.85
+      : cfg.volumes.arm * (tier >= 2 ? 1.24 : tier >= 1 ? 1.2 : 1.15);
+    const start = ctx.currentTime + 0.003;
 
     triggerClick({
-      start: ctx.currentTime + 0.003,
+      start,
       pitchMul,
       gainMul,
-      sendToDelay: false,
+      sendToDelay: tier >= 2,
       useJitter: false,
     });
+
+    const harmonicGain = Number(options?.harmonicGain) || 0;
+    if (!isBacktrack && tier >= 1 && harmonicGain > 0.001) {
+      const scale = cfg.burst?.pentatonicHz || [196.0, 220.0, 246.94, 293.66, 329.63, 392.0];
+      const noteFreq = scale[Math.min(scale.length - 1, clampedStep % scale.length)];
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      const decaySec = tier >= 2 ? 0.115 : 0.09;
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(noteFreq * 1.03, start);
+      osc.frequency.exponentialRampToValueAtTime(noteFreq, start + 0.014);
+
+      filter.type = 'lowpass';
+      filter.frequency.value = tier >= 2 ? 1050 : 880;
+
+      gain.gain.setValueAtTime(SILENT_FLOOR, start);
+      gain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, harmonicGain), start + 0.006);
+      gain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, start + decaySec);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(master);
+
+      const delaySend = Number(options?.delaySend) || 0;
+      if (delayInput && delaySend > 0) {
+        const sendGain = ctx.createGain();
+        sendGain.gain.value = delaySend;
+        gain.connect(sendGain);
+        sendGain.connect(delayInput);
+      }
+
+      osc.start(start);
+      osc.stop(start + decaySec + 0.025);
+    }
+  }
+
+  /**
+   * Cue caldo al superamento di una soglia live durante il drag (in Sol maggiore pentatonica
+   * per armonizzarsi senza attriti con playBurstHit):
+   * - tier 1: "harmonic lock" (click morbido + singola nota calda Re4 filtrata);
+   * - tier 2: sub-thump morbido dry + bicordo ascendente caldo (Re4 -> Sol4).
+   */
+  function playLinkThreshold(tier = 1, params = null) {
+    if (!canPlay() || tier < 1) return;
+
+    master.gain.value = masterVolume;
+    const start = ctx.currentTime + 0.004;
+    const p = params || {};
+    const lowpassHz = p.thresholdCueLowpassHz ?? 1100;
+
+    if (tier >= 2) {
+      const subGainPeak = p.thresholdSubGainTier2 ?? 0.16;
+      if (subGainPeak > 0.001) {
+        const subOsc = ctx.createOscillator();
+        const subGain = ctx.createGain();
+        const subDecay = 0.15;
+        subOsc.type = 'sine';
+        subOsc.frequency.setValueAtTime(118, start);
+        subOsc.frequency.exponentialRampToValueAtTime(84, start + subDecay);
+        subGain.gain.setValueAtTime(SILENT_FLOOR, start);
+        subGain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, subGainPeak), start + 0.01);
+        subGain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, start + subDecay);
+        subOsc.connect(subGain);
+        subGain.connect(master);
+        subOsc.start(start);
+        subOsc.stop(start + subDecay + 0.025);
+      }
+
+      const peak = p.thresholdCueGainTier2 ?? 0.3;
+      if (peak > 0.001) {
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = lowpassHz;
+        filter.connect(master);
+        if (delayInput) {
+          const sendGain = ctx.createGain();
+          sendGain.gain.value = 0.24;
+          filter.connect(sendGain);
+          sendGain.connect(delayInput);
+        }
+
+        const freqs = [293.66, 392.0]; // Re4 -> Sol4 (quinta aperta calda)
+        freqs.forEach((freq, idx) => {
+          const t0 = start + idx * 0.034;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const decay = 0.21;
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq * 1.03, t0);
+          osc.frequency.exponentialRampToValueAtTime(freq, t0 + 0.014);
+          gain.gain.setValueAtTime(SILENT_FLOOR, t0);
+          gain.gain.exponentialRampToValueAtTime(
+            Math.max(SILENT_FLOOR, peak * (idx === 0 ? 0.84 : 1)),
+            t0 + 0.009
+          );
+          gain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, t0 + decay);
+          osc.connect(gain);
+          gain.connect(filter);
+          osc.start(t0);
+          osc.stop(t0 + decay + 0.025);
+        });
+      }
+      return;
+    }
+
+    // Tier 1: harmonic lock caldo e asciutto
+    const peak = p.thresholdCueGainTier1 ?? 0.22;
+    if (peak > 0.001) {
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      const decay = 0.165;
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(293.66 * 1.04, start);
+      osc.frequency.exponentialRampToValueAtTime(293.66, start + 0.016);
+
+      filter.type = 'lowpass';
+      filter.frequency.value = lowpassHz;
+
+      gain.gain.setValueAtTime(SILENT_FLOOR, start);
+      gain.gain.exponentialRampToValueAtTime(Math.max(SILENT_FLOOR, peak), start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, start + decay);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(master);
+
+      if (delayInput) {
+        const sendGain = ctx.createGain();
+        sendGain.gain.value = 0.15;
+        gain.connect(sendGain);
+        sendGain.connect(delayInput);
+      }
+
+      osc.start(start);
+      osc.stop(start + decay + 0.025);
+    }
+  }
+
+  /**
+   * Release armonico sull'ultimo pop della cascata di una catena sopra soglia:
+   * - tier 1: sub-thump dry pieno + quinta calda filtrata (Re4 -> Sol4) con lieve coda delay;
+   * - tier 2 (Climax): sub-bloom profondo dry + triade aperta a 3 note (Re4 -> Sol4 -> Si4)
+   *   arpeggiata stretta in lowpass morbido + micro-shimmer percussivo cremoso.
+   */
+  function playLinkClimax({ tier = 1, params = null } = {}) {
+    if (!canPlay() || tier < 1) return;
+
+    master.gain.value = masterVolume;
+    const start = ctx.currentTime + 0.005;
+    const p = params || {};
+    const isClimax = tier >= 2;
+
+    // 1. Sub-bloom caldo e dry (fuori dal bus delay per mantenere l'impatto pulito)
+    const subPeak = isClimax ? (p.releaseSubGainTier2 ?? 0.3) : (p.releaseSubGainTier1 ?? 0.22);
+    if (subPeak > 0.001) {
+      const subOsc = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      const subDecay = isClimax ? 0.27 : 0.195;
+
+      subOsc.type = 'sine';
+      subOsc.frequency.setValueAtTime(isClimax ? 110 : 116, start);
+      subOsc.frequency.exponentialRampToValueAtTime(isClimax ? 74 : 78, start + subDecay);
+
+      subGain.gain.setValueAtTime(SILENT_FLOOR, start);
+      subGain.gain.exponentialRampToValueAtTime(
+        Math.max(SILENT_FLOOR, subPeak),
+        start + (isClimax ? 0.014 : 0.01)
+      );
+      subGain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, start + subDecay);
+
+      subOsc.connect(subGain);
+      subGain.connect(master);
+
+      subOsc.start(start);
+      subOsc.stop(start + subDecay + 0.03);
+    }
+
+    // 2. Bloom armonico filtrato (pentatonica di Sol maggiore, coerente con playBurstHit)
+    const tonePeak = isClimax ? (p.releaseGainTier2 ?? 0.34) : (p.releaseGainTier1 ?? 0.26);
+    if (tonePeak > 0.001) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = isClimax
+        ? (p.releaseLowpassHzTier2 ?? 1260)
+        : (p.releaseLowpassHzTier1 ?? 1080);
+      filter.connect(master);
+
+      const delaySend = isClimax
+        ? (p.releaseDelaySendTier2 ?? 0.32)
+        : (p.releaseDelaySendTier1 ?? 0.22);
+      if (delayInput && delaySend > 0) {
+        const sendGain = ctx.createGain();
+        sendGain.gain.value = delaySend;
+        filter.connect(sendGain);
+        sendGain.connect(delayInput);
+      }
+
+      const freqs = isClimax ? [293.66, 392.0, 493.88] : [293.66, 392.0];
+      const stepSec = isClimax ? (p.releaseNoteStepMsTier2 ?? 34) / 1000 : 0.034;
+      const attackSec = isClimax ? 0.012 : 0.01;
+      const decaySec = isClimax ? 0.34 : 0.255;
+
+      freqs.forEach((freq, idx) => {
+        const t0 = start + 0.018 + idx * stepSec;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const weight = idx === freqs.length - 1 ? 1.0 : idx === 0 ? 0.8 : 0.9;
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq * 1.025, t0);
+        osc.frequency.exponentialRampToValueAtTime(freq, t0 + 0.016);
+
+        gain.gain.setValueAtTime(SILENT_FLOOR, t0);
+        gain.gain.exponentialRampToValueAtTime(
+          Math.max(SILENT_FLOOR, tonePeak * weight),
+          t0 + attackSec
+        );
+        gain.gain.exponentialRampToValueAtTime(SILENT_FLOOR, t0 + decaySec);
+
+        osc.connect(gain);
+        gain.connect(filter);
+
+        osc.start(t0);
+        osc.stop(t0 + decaySec + 0.03);
+      });
+    }
+
+    // 3. Micro-shimmer percussivo morbido su Tier 2 (sfrutta il click cremoso sul bus delay)
+    const shimmerGain = isClimax ? (p.releaseShimmerGainTier2 ?? 0.18) : 0;
+    if (isClimax && shimmerGain > 0.001) {
+      triggerClick({
+        start: start + 0.02,
+        pitchMul: 1.24,
+        gainMul: shimmerGain,
+        sendToDelay: true,
+        useJitter: false,
+      });
+    }
   }
 
   /**
@@ -869,6 +1118,8 @@ export function createAudio(initialSettings = {}) {
     playBurstHit,
     playArm,
     playLinkStep,
+    playLinkThreshold,
+    playLinkClimax,
     playLandTick,
     playMiss,
     playUiTick,

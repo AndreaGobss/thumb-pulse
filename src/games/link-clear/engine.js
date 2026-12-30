@@ -5,6 +5,7 @@ import {
   buildLivePreview,
   canCloseLoop,
   canLinkNode,
+  computeChainEscalationTier,
   computeChainReward,
   expandCommittedChain,
 } from './chain-rules.js';
@@ -74,6 +75,11 @@ export function createLinkClearEngine({
     statusBanner: null,
     beamFlashes: [],
     sparkFlashes: [],
+    // Escalation live & release su catene lunghe / grandi esplosioni
+    liveEscalationTier: 0,
+    liveEscalationTotal: 0,
+    thresholdPulse: null,
+    boardFlash: null,
     // Effetti condivisi con core/stage.js
     effects: [],
     shake: null,
@@ -129,6 +135,94 @@ export function createLinkClearEngine({
     state.loopPreviewCount = 0;
     state.specialPreview = null;
     state.dragPointerPx = null;
+    state.liveEscalationTier = 0;
+    state.liveEscalationTotal = 0;
+  }
+
+  function hexToRgbTriplet(hex) {
+    const clean = String(hex || '#facc15').replace('#', '');
+    const full =
+      clean.length === 3
+        ? clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]
+        : clean;
+    const n = parseInt(full, 16);
+    if (Number.isNaN(n)) return '250, 204, 21';
+    return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+  }
+
+  function resolveActiveChainAccent(chain, isLoopClosed) {
+    if (state.activeBuffs?.surge) return cfg.juice.surgeColor || '#fb7185';
+    if (isLoopClosed) return cfg.juice.loopGlow || '#fef08a';
+    if (!chain || chain.length === 0) return CONFIG.colors.uiAccent;
+    const lastNormal = [...chain].reverse().find((n) => !n.special);
+    if (lastNormal) return renderer.getTypeSpec(lastNormal.type).stroke;
+    return renderer.getTypeSpec(0, chain[chain.length - 1].special).stroke;
+  }
+
+  function syncLiveEscalation(eventTime, { allowTriggerCue = true } = {}) {
+    const manualLen = state.isLoopClosed
+      ? Math.max(0, state.activeChain.length - 1)
+      : state.activeChain.length;
+    const totalNodes = Math.max(manualLen, state.liveEscalationTotal || 0);
+    const prevTier = state.liveEscalationTier;
+    const nextTier = computeChainEscalationTier({ manualLen, totalNodes, cfg });
+    state.liveEscalationTier = nextTier;
+
+    const crossedUp = allowTriggerCue && nextTier > prevTier;
+    if (crossedUp) {
+      const esc = cfg.chainEscalation;
+      if (esc?.enabled && esc.liveVisual) {
+        const lCfg = esc.live || {};
+        state.thresholdPulse = {
+          tier: nextTier,
+          startedAt: eventTime,
+          durationMs: Math.max(lCfg.thresholdPulseDurationMs ?? 320, lCfg.pillBumpDurationMs ?? 220),
+          color: resolveActiveChainAccent(state.activeChain, state.isLoopClosed),
+        };
+      }
+      if (esc?.enabled && esc.audio) {
+        audio.playLinkThreshold?.(nextTier, esc.audioParams);
+      }
+    }
+
+    return { tier: nextTier, crossedUp };
+  }
+
+  function playLiveStepFeedback(stepIndex, tier, crossedUp) {
+    const esc = cfg.chainEscalation;
+    const escAudio = Boolean(esc?.enabled && esc.audio && tier >= 1);
+    const aCfg = esc?.audioParams || {};
+    const stepOpts = escAudio
+      ? {
+          tier,
+          harmonicGain:
+            tier >= 2 ? (aCfg.liveStepHarmonicGainTier2 ?? 0.13) : (aCfg.liveStepHarmonicGainTier1 ?? 0.08),
+          delaySend: tier >= 2 ? (aCfg.liveStepDelaySendTier2 ?? 0.14) : 0,
+        }
+      : null;
+
+    audio.playLinkStep?.(stepIndex, false, stepOpts);
+
+    const hCfg = esc?.hapticsParams || {};
+    if (esc?.enabled && esc.haptics) {
+      if (crossedUp) {
+        host.vibrate(
+          tier >= 2
+            ? (hCfg.thresholdUpTier2 ?? CONFIG.haptics.doubleHitDurationMs)
+            : (hCfg.thresholdUpTier1 ?? CONFIG.haptics.doubleHitDurationMs)
+        );
+        return;
+      }
+      if (tier >= 1) {
+        host.vibrate(
+          tier >= 2
+            ? (hCfg.stepTier2Ms ?? CONFIG.haptics.burstNodeDurationMs)
+            : (hCfg.stepTier1Ms ?? CONFIG.haptics.burstNodeDurationMs)
+        );
+        return;
+      }
+    }
+    host.vibrate(CONFIG.haptics.burstNodeDurationMs);
   }
 
   const cards = createLinkCards({
@@ -162,6 +256,7 @@ export function createLinkClearEngine({
     state.specialPreview = preview.specialPreview;
     state.loopTargetType = preview.loopTargetType;
     state.loopPreviewCount = preview.loopPreviewCount;
+    state.liveEscalationTotal = preview.totalPreviewCount ?? state.activeChain.length;
   }
 
   function findNodeAtPoint(px, py, metrics, radiusRatio) {
@@ -318,6 +413,11 @@ export function createLinkClearEngine({
     const staggerMs = hasExtraBurst
       ? Math.max(12, cfg.animation.loopExtraStaggerMs ?? 16)
       : Math.max(14, cfg.animation.cascadeStaggerMs ?? 30);
+    const escalationTier = computeChainEscalationTier({
+      manualLen: rawChainLen,
+      totalNodes: totalCount,
+      cfg,
+    });
 
     pendingCascade = {
       queue: orderedNodes,
@@ -338,6 +438,7 @@ export function createLinkClearEngine({
       surgeActive,
       impactTriggered,
       usedSpark: specialResult.sparkArcs.length > 0,
+      escalationTier,
       scoreGain,
       chargeGain,
       monsterBonusMove,
@@ -370,6 +471,12 @@ export function createLinkClearEngine({
     } else if (cascade.triggeredSpecials > 0) {
       labelText = `PULSE! +${cascade.scoreGain}`;
       labelColor = cfg.juice.loopGlow;
+    } else if (
+      cascade.escalationTier >= 2 &&
+      cfg.chainEscalation?.enabled &&
+      cfg.chainEscalation.releaseVisual
+    ) {
+      labelColor = cfg.chainEscalation.release?.climaxLabelColor || cfg.juice.loopGlow;
     }
 
     const scoreLabel = effects.createJudgmentLabel(
@@ -381,6 +488,7 @@ export function createLinkClearEngine({
       cascade.isLoop ||
         cascade.surgeActive ||
         cascade.triggeredSpecials > 0 ||
+        cascade.escalationTier >= 1 ||
         cascade.queue.length >= 5
         ? 'perfect'
         : 'good'
@@ -447,36 +555,205 @@ export function createLinkClearEngine({
         });
       }
 
+      const esc = cfg.chainEscalation;
+      const escTier = esc?.enabled ? c.escalationTier || 0 : 0;
+      const useEscAudio = Boolean(isLast && escTier >= 1 && esc.audio);
+
       audio.playBurstHit({
         chainIndex: c.index,
         chainTotal: c.queue.length,
         grade,
         combo: Math.max(1, state.combo),
         isComplete: isLast,
+        skipCompleteChime: useEscAudio,
         modeId: 'arcade',
       });
 
       if (isLast) {
-        if (c.isLoop || c.triggeredSpecials > 0 || c.queue.length >= cfg.juice.shakeMinChain) {
-          const shake = effects.createShake(now, { modeId: 'arcade' });
-          if (shake) {
-            shake.intensityPx *= c.isLoop || c.triggeredSpecials > 0 ? 1.0 : 0.65;
-            state.shake = shake;
+        if (useEscAudio) {
+          audio.playLinkClimax?.({ tier: escTier, params: esc.audioParams });
+        }
+
+        const useEscVisual = Boolean(escTier >= 1 && esc.releaseVisual);
+        const rCfg = esc?.release || {};
+
+        if (useEscVisual) {
+          const accentColor = c.spec.stroke;
+          const climaxColor = c.isLoop
+            ? cfg.juice.loopGlow
+            : rCfg.climaxLabelColor || cfg.juice.loopGlow;
+
+          if (escTier >= 2) {
+            const waveDur = rCfg.shockwaveDurationMsTier2 ?? 460;
+            const waveMul = rCfg.shockwaveRadiusMulTier2 ?? 4.1;
+            const secDelay = rCfg.secondaryWaveDelayMs ?? 55;
+
+            if (effects.createShockwave) {
+              state.effects.push(
+                effects.createShockwave(pos.nx, pos.ny, climaxColor, now, {
+                  coreColor: '#ffffff',
+                  startRadiusMul: 0.9,
+                  endRadiusMul: waveMul,
+                  lineWidth: 4.4,
+                  alpha: 0.95,
+                  durationMs: waveDur,
+                }),
+                effects.createShockwave(pos.nx, pos.ny, accentColor, now, {
+                  coreColor: climaxColor,
+                  startRadiusMul: 0.85,
+                  endRadiusMul: waveMul * 0.76,
+                  lineWidth: 2.8,
+                  alpha: 0.85,
+                  delayMs: secDelay,
+                  durationMs: Math.round(waveDur * 0.85),
+                })
+              );
+            }
+
+            if (effects.createPolyWave) {
+              state.effects.push(
+                effects.createPolyWave(pos.nx, pos.ny, accentColor, now, {
+                  coreColor: climaxColor,
+                  sides: rCfg.polygonSidesTier2 ?? 6,
+                  startRadiusMul: 0.95,
+                  endRadiusMul: waveMul * 0.85,
+                  lineWidth: 2.6,
+                  alpha: 0.9,
+                  durationMs: rCfg.polygonDurationMs ?? 420,
+                })
+              );
+            }
+
+            if (effects.createGlintSparks) {
+              state.effects.push(
+                effects.createGlintSparks(pos.nx, pos.ny, accentColor, now, {
+                  accentColor: climaxColor,
+                  count: rCfg.glintCountTier2 ?? 12,
+                  distancePx: layout.nodeRadius * (rCfg.glintDistanceMul ?? 3.1),
+                  lengthPx: Math.max(9, layout.nodeRadius * 0.62),
+                  lineWidth: 2.2,
+                  durationMs: rCfg.glintDurationMs ?? 420,
+                })
+              );
+            }
+
+            state.boardFlash = {
+              tier: 2,
+              startedAt: now,
+              durationMs: rCfg.boardFlashDurationMsTier2 ?? 420,
+              alpha: rCfg.boardFlashAlphaTier2 ?? 0.85,
+              innerWashAlpha: rCfg.boardInnerWashAlphaTier2 ?? 0.1,
+              innerWashDurationMs: rCfg.boardInnerWashDurationMs ?? 185,
+              color: climaxColor,
+            };
+
+            if (rCfg.outerPulseEnabledTier2 && !state.milestone) {
+              state.milestone = {
+                threshold: 0,
+                index: 1,
+                startedAt: now,
+                borderDurationMs: rCfg.outerPulseDurationMs ?? 420,
+                bumpDurationMs: 0,
+                modeId: state.modeId,
+                rgb: hexToRgbTriplet(accentColor),
+                intensity: 0.92,
+              };
+            }
+          } else {
+            const waveDur = rCfg.shockwaveDurationMsTier1 ?? 360;
+            const waveMul = rCfg.shockwaveRadiusMulTier1 ?? 2.8;
+
+            if (effects.createShockwave) {
+              state.effects.push(
+                effects.createShockwave(pos.nx, pos.ny, accentColor, now, {
+                  coreColor: '#ffffff',
+                  startRadiusMul: 0.9,
+                  endRadiusMul: waveMul,
+                  lineWidth: 3.6,
+                  alpha: 0.9,
+                  durationMs: waveDur,
+                })
+              );
+            }
+
+            const spokes = rCfg.spokesTier1 ?? 8;
+            if (spokes > 0) {
+              state.effects.push({
+                kind: 'burst',
+                nx: pos.nx,
+                ny: pos.ny,
+                color: '#ffffff',
+                accentColor,
+                spokes,
+                lengthRatio: 1.05,
+                angleOffset: Math.PI / spokes,
+                createdAt: now,
+                durationMs: 250,
+              });
+            }
+
+            state.boardFlash = {
+              tier: 1,
+              startedAt: now,
+              durationMs: rCfg.boardFlashDurationMsTier1 ?? 280,
+              alpha: rCfg.boardFlashAlphaTier1 ?? 0.55,
+              innerWashAlpha: 0,
+              innerWashDurationMs: 0,
+              color: accentColor,
+            };
+          }
+
+          const shakeScale =
+            escTier >= 2 ? (rCfg.shakeScaleTier2 ?? 1.15) : (rCfg.shakeScaleTier1 ?? 0.82);
+          if (shakeScale > 0) {
+            const shake = effects.createShake(now, { modeId: 'arcade' });
+            if (shake) {
+              shake.intensityPx *= shakeScale;
+              state.shake = shake;
+            }
+          }
+
+          const hitstopMs =
+            escTier >= 2 ? (rCfg.hitstopMsTier2 ?? 34) : (rCfg.hitstopMsTier1 ?? 22);
+          if (hitstopMs > 0 && CONFIG.juice.hitstop?.enabled) {
+            state.hitstop = {
+              startedAt: now,
+              durationMs: hitstopMs,
+              recoverMs: Math.max(0, rCfg.hitstopRecoverMs ?? CONFIG.juice.hitstop.recoverMs ?? 40),
+            };
+          }
+        } else {
+          if (c.isLoop || c.triggeredSpecials > 0 || c.queue.length >= cfg.juice.shakeMinChain) {
+            const shake = effects.createShake(now, { modeId: 'arcade' });
+            if (shake) {
+              shake.intensityPx *= c.isLoop || c.triggeredSpecials > 0 ? 1.0 : 0.65;
+              state.shake = shake;
+            }
+          }
+          if (c.isLoop || c.triggeredSpecials > 0 || c.queue.length >= cfg.juice.hitstopMinChain) {
+            const hitstop = effects.createVisualHitstop(now, {
+              modeId: 'arcade',
+              isDouble: true,
+              grade: 'perfect',
+            });
+            if (hitstop) {
+              state.hitstop = hitstop;
+            }
           }
         }
-        if (c.isLoop || c.triggeredSpecials > 0 || c.queue.length >= cfg.juice.hitstopMinChain) {
-          const hitstop = effects.createVisualHitstop(now, {
-            modeId: 'arcade',
-            isDouble: true,
-            grade: 'perfect',
-          });
-          if (hitstop) {
-            state.hitstop = hitstop;
-          }
+
+        if (escTier >= 1 && esc.haptics) {
+          const hCfg = esc.hapticsParams || {};
+          host.vibrate(
+            escTier >= 2
+              ? (hCfg.releaseTier2 ?? CONFIG.haptics.burstCompleteDurationMs)
+              : (hCfg.releaseTier1 ?? CONFIG.haptics.burstCompleteDurationMs)
+          );
+        } else {
+          host.vibrate(
+            isBig ? CONFIG.haptics.burstCompleteDurationMs : CONFIG.haptics.hitDurationMs
+          );
         }
-        host.vibrate(
-          isBig ? CONFIG.haptics.burstCompleteDurationMs : CONFIG.haptics.hitDurationMs
-        );
         applyEndOfCascadeRewards(c, now, pos);
         c.finishedAt = now;
       } else {
@@ -562,8 +839,8 @@ export function createLinkClearEngine({
       state.isLoopClosed = false;
       state.dragPointerPx = { x: pointer.x, y: pointer.y };
       refreshLivePreview();
-      audio.playLinkStep?.(1, false);
-      host.vibrate(CONFIG.haptics.burstNodeDurationMs);
+      const { tier, crossedUp } = syncLiveEscalation(eventTime);
+      playLiveStepFeedback(1, tier, crossedUp);
       return;
     }
 
@@ -601,6 +878,7 @@ export function createLinkClearEngine({
       chain.pop();
       state.isLoopClosed = false;
       refreshLivePreview();
+      syncLiveEscalation(eventTime, { allowTriggerCue: false });
       audio.playLinkStep?.(chain.length - 1, true);
       return;
     }
@@ -620,8 +898,21 @@ export function createLinkClearEngine({
         state.isLoopClosed = true;
         chain.push(hovered);
         refreshLivePreview();
-        audio.playUiTick?.(true);
-        host.vibrate(CONFIG.haptics.doubleHitDurationMs);
+        const { tier, crossedUp } = syncLiveEscalation(eventTime);
+        const esc = cfg.chainEscalation;
+        if (!(crossedUp && esc?.enabled && esc.audio)) {
+          audio.playUiTick?.(true);
+        }
+        if (crossedUp && esc?.enabled && esc.haptics) {
+          const hCfg = esc.hapticsParams || {};
+          host.vibrate(
+            tier >= 2
+              ? (hCfg.thresholdUpTier2 ?? CONFIG.haptics.doubleHitDurationMs)
+              : (hCfg.thresholdUpTier1 ?? CONFIG.haptics.doubleHitDurationMs)
+          );
+        } else {
+          host.vibrate(CONFIG.haptics.doubleHitDurationMs);
+        }
       }
       return;
     }
@@ -635,8 +926,8 @@ export function createLinkClearEngine({
     hovered.selectedAt = eventTime;
     chain.push(hovered);
     refreshLivePreview();
-    audio.playLinkStep?.(chain.length - 1, false);
-    host.vibrate(CONFIG.haptics.burstNodeDurationMs);
+    const { tier, crossedUp } = syncLiveEscalation(eventTime);
+    playLiveStepFeedback(chain.length - 1, tier, crossedUp);
   }
 
   function handlePointerUp(pointer, eventTime, _metrics, { isPlaying = true } = {}) {
@@ -731,6 +1022,18 @@ export function createLinkClearEngine({
     ) {
       state.statusBanner = null;
     }
+    if (
+      state.thresholdPulse &&
+      gameNow - state.thresholdPulse.startedAt >= state.thresholdPulse.durationMs
+    ) {
+      state.thresholdPulse = null;
+    }
+    if (
+      state.boardFlash &&
+      gameNow - state.boardFlash.startedAt >= state.boardFlash.durationMs
+    ) {
+      state.boardFlash = null;
+    }
   }
 
   function start(nextModeId = modeId, gameNow = 0) {
@@ -747,6 +1050,10 @@ export function createLinkClearEngine({
     state.statusBanner = null;
     state.beamFlashes = [];
     state.sparkFlashes = [];
+    state.thresholdPulse = null;
+    state.boardFlash = null;
+    state.liveEscalationTier = 0;
+    state.liveEscalationTotal = 0;
     state.effects = [];
     state.shake = null;
     state.hitstop = null;
@@ -780,6 +1087,10 @@ export function createLinkClearEngine({
     state.statusBanner = null;
     state.beamFlashes = [];
     state.sparkFlashes = [];
+    state.thresholdPulse = null;
+    state.boardFlash = null;
+    state.liveEscalationTier = 0;
+    state.liveEscalationTotal = 0;
     state.effects = [];
     state.shake = null;
     state.hitstop = null;
@@ -847,6 +1158,8 @@ export function createLinkClearEngine({
       state.hitstop !== null ||
       state.milestone !== null ||
       state.statusBanner !== null ||
+      state.thresholdPulse !== null ||
+      state.boardFlash !== null ||
       (state.lastShuffleAt !== null && gameNow - state.lastShuffleAt < 950) ||
       board.hasActiveAnimations(gameNow);
 

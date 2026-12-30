@@ -13,6 +13,7 @@ const { createLinkBoard } = await importProject('src/games/link-clear/board.js')
 const {
   resolveChainSpecialEffects,
   computeChainReward,
+  computeChainEscalationTier,
 } = await importProject('src/games/link-clear/chain-rules.js');
 const { createClassicEngine } = await importProject('src/games/classic/engine.js');
 const { createEffects } = await importProject('src/core/effects.js');
@@ -22,9 +23,11 @@ function createStubAudio() {
   const calls = [];
   return {
     calls,
-    playLinkStep(step, back) { calls.push(['linkStep', step, back]); },
+    playLinkStep(step, back, opts) { calls.push(['linkStep', step, back, opts ?? null]); },
+    playLinkThreshold(tier, params) { calls.push(['linkThreshold', tier, params ?? null]); },
+    playLinkClimax(payload) { calls.push(['linkClimax', payload?.tier, payload?.params ?? null]); },
     playUiTick(accent) { calls.push(['uiTick', accent]); },
-    playBurstHit(p) { calls.push(['burstHit', p.chainIndex, p.isComplete]); },
+    playBurstHit(p) { calls.push(['burstHit', p.chainIndex, p.isComplete, Boolean(p.skipCompleteChime)]); },
     playComboMilestone(p) { calls.push(['milestone', p.index]); },
     playLandTick(n) { calls.push(['landTick', n]); },
     playHit() {},
@@ -42,6 +45,7 @@ function createHarness({ modeId = 'linkFlow', overrides = null, width = 390, hei
   const audio = createStubAudio();
   const effects = createEffects();
   const offers = [];
+  const vibrations = [];
   let gameOverPayload = null;
   let nowMs = 0;
 
@@ -57,7 +61,7 @@ function createHarness({ modeId = 'linkFlow', overrides = null, width = 390, hei
 
   const metrics = { width, height, dpr: 2, safeAreaTop: 44 };
   engine.bindHost({
-    vibrate() {},
+    vibrate(pattern) { vibrations.push(pattern); },
     wake() { return nowMs; },
     getMetrics() { return metrics; },
     triggerGameOver(gameNow, payload) {
@@ -167,6 +171,7 @@ function createHarness({ modeId = 'linkFlow', overrides = null, width = 390, hei
     engine,
     audio,
     offers,
+    vibrations,
     metrics,
     stepMs,
     cellCenter,
@@ -819,6 +824,138 @@ await test('Static HTML/CSS/module invariants (no modal overlay, no backdrop-fil
 
   const imports = [...uiSrc.matchAll(/^import\s.+from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
   assert.deepEqual(imports, ['../config.js'], 'src/core/ui.js must only import ../config.js');
+
+  const audioSrc = fs.readFileSync(path.join(ROOT, 'src/core/audio.js'), 'utf8');
+  const effectsSrc = fs.readFileSync(path.join(ROOT, 'src/core/effects.js'), 'utf8');
+  const audioImports = [...audioSrc.matchAll(/^import\s.+from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+  const effectsImports = [...effectsSrc.matchAll(/^import\s.+from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+  assert.deepEqual(audioImports, ['../config.js'], 'src/core/audio.js must only import ../config.js');
+  assert.deepEqual(effectsImports, ['../config.js'], 'src/core/effects.js must only import ../config.js');
+});
+
+// 11. Chain escalation 2-tier system (live drag + backtracking + climax release + configurable haptics)
+await test('Chain escalation: config thresholds (Flow 6/10, Clear 6/9), live drag, backtrack & climax release', () => {
+  const flowCfg = resolveLinkConfig('linkFlow');
+  const clearCfg = resolveLinkConfig('linkClear');
+  assert.equal(flowCfg.chainEscalation.tier1.minManualChain, 6);
+  assert.equal(flowCfg.chainEscalation.tier1.minTotalNodes, 9);
+  assert.equal(flowCfg.chainEscalation.tier2.minManualChain, 10);
+  assert.equal(flowCfg.chainEscalation.tier2.minTotalNodes, 14);
+  assert.equal(clearCfg.chainEscalation.tier2.minManualChain, 9);
+  assert.equal(clearCfg.chainEscalation.tier2.minTotalNodes, 14);
+
+  // Pure tier evaluation (hybrid max of manual vs total)
+  assert.equal(computeChainEscalationTier({ manualLen: 5, totalNodes: 5, cfg: flowCfg }), 0);
+  assert.equal(computeChainEscalationTier({ manualLen: 6, totalNodes: 6, cfg: flowCfg }), 1);
+  assert.equal(computeChainEscalationTier({ manualLen: 3, totalNodes: 9, cfg: flowCfg }), 1);
+  assert.equal(computeChainEscalationTier({ manualLen: 10, totalNodes: 10, cfg: flowCfg }), 2);
+  assert.equal(computeChainEscalationTier({ manualLen: 4, totalNodes: 14, cfg: flowCfg }), 2);
+  assert.equal(computeChainEscalationTier({ manualLen: 9, totalNodes: 9, cfg: clearCfg }), 2);
+  assert.equal(
+    computeChainEscalationTier({
+      manualLen: 12,
+      totalNodes: 20,
+      cfg: resolveLinkConfig('linkFlow', { chainEscalation: { enabled: false } }),
+    }),
+    0
+  );
+
+  // Gameplay balance invariant: reward is identical with escalation enabled vs disabled
+  const disabledCfg = resolveLinkConfig('linkFlow', { chainEscalation: { enabled: false } });
+  const rOn = computeChainReward({
+    totalNodes: 14, rawChainLen: 10, indirectBlastCount: 4, isLoop: false, combo: 2, surgeActive: false, cfg: flowCfg,
+  });
+  const rOff = computeChainReward({
+    totalNodes: 14, rawChainLen: 10, indirectBlastCount: 4, isLoop: false, combo: 2, surgeActive: false, cfg: disabledCfg,
+  });
+  assert.deepEqual(rOn, rOff);
+
+  // Live drag escalation, backtrack, re-cross & Tier 2 climax release with custom haptics config
+  const customHaptics = {
+    thresholdUpTier1: [11, 22, 33],
+    thresholdUpTier2: [12, 24, 36],
+    releaseTier1: [13, 26],
+    releaseTier2: [14, 28, 42],
+  };
+  const h = createHarness({
+    modeId: 'linkFlow',
+    overrides: {
+      moves: { rechargeBase: 999 },
+      chainEscalation: { hapticsParams: customHaptics },
+    },
+  });
+  h.stepMs(1000);
+
+  // Paint a snake of 10 same-color normal nodes across rows 0..1
+  const grid = h.engine.getRenderState().grid;
+  const snake = [
+    grid[0][0], grid[0][1], grid[0][2], grid[0][3], grid[0][4], grid[0][5],
+    grid[1][5], grid[1][4], grid[1][3], grid[1][2],
+  ];
+  for (const n of snake) {
+    n.type = 0;
+    n.special = null;
+  }
+
+  // Drag first 5 nodes -> still tier 0
+  h.dragChain(snake.slice(0, 5), { release: false, pointerId: 3 });
+  assert.equal(h.engine.getRenderState().liveEscalationTier, 0);
+
+  // Step onto 6th node -> crosses Tier 1
+  const p5 = h.cellCenter(snake[5]);
+  h.stepMs(16);
+  h.engine.handlePointerMove({ pointerId: 3, x: p5.x, y: p5.y }, h.getNow(), h.metrics);
+  assert.equal(h.engine.getRenderState().liveEscalationTier, 1);
+  assert.equal(h.engine.getRenderState().thresholdPulse?.tier, 1);
+  assert.ok(h.audio.calls.some((c) => c[0] === 'linkThreshold' && c[1] === 1));
+  assert.deepEqual(h.vibrations[h.vibrations.length - 1], customHaptics.thresholdUpTier1);
+
+  // Backtrack onto 5th node -> drops cleanly back to tier 0
+  const p4 = h.cellCenter(snake[4]);
+  h.stepMs(16);
+  h.engine.handlePointerMove({ pointerId: 3, x: p4.x, y: p4.y }, h.getNow(), h.metrics);
+  assert.equal(h.engine.getRenderState().liveEscalationTier, 0);
+
+  // Re-enter 6th through 10th node -> crosses Tier 1 again and then Tier 2
+  for (let i = 5; i < snake.length; i += 1) {
+    const pi = h.cellCenter(snake[i]);
+    h.stepMs(16);
+    h.engine.handlePointerMove({ pointerId: 3, x: pi.x, y: pi.y }, h.getNow(), h.metrics);
+  }
+  assert.equal(h.engine.getRenderState().liveEscalationTier, 2);
+  assert.equal(h.engine.getRenderState().thresholdPulse?.tier, 2);
+  assert.ok(h.audio.calls.some((c) => c[0] === 'linkThreshold' && c[1] === 2));
+  assert.deepEqual(h.vibrations[h.vibrations.length - 1], customHaptics.thresholdUpTier2);
+
+  // Release -> run cascade (10 nodes * 30ms stagger = 270ms) and verify Tier 2 climax release
+  const plast = h.cellCenter(snake[snake.length - 1]);
+  h.stepMs(16);
+  h.engine.handlePointerUp({ pointerId: 3, x: plast.x, y: plast.y }, h.getNow(), h.metrics, {
+    isPlaying: true,
+  });
+  h.stepMs(320);
+
+  const st = h.engine.getRenderState();
+  assert.equal(st.boardFlash?.tier, 2, 'Tier 2 release should trigger boardFlash tier 2');
+  assert.equal(st.milestone?.bumpDurationMs, 0, 'Tier 2 outer pulse should not bump HUD right counter');
+  assert.ok(st.effects.some((fx) => fx.kind === 'shockwave'), 'Should spawn shockwave effect');
+  assert.ok(st.effects.some((fx) => fx.kind === 'polyWave'), 'Should spawn polyWave effect');
+  assert.ok(st.effects.some((fx) => fx.kind === 'glintSparks'), 'Should spawn glintSparks effect');
+  assert.ok(h.audio.calls.some((c) => c[0] === 'linkClimax' && c[1] === 2));
+  assert.ok(
+    h.audio.calls.some((c) => c[0] === 'burstHit' && c[2] === true && c[3] === true),
+    'Last burstHit should set skipCompleteChime=true when escalation audio handles climax'
+  );
+  assert.ok(
+    h.vibrations.some((v) => JSON.stringify(v) === JSON.stringify(customHaptics.releaseTier2)),
+    'Release should use configured hapticsParams.releaseTier2'
+  );
+
+  // Let all transient effects expire -> engine returns cleanly to idle
+  h.stepMs(2500);
+  assert.equal(h.engine.getRenderState().boardFlash, null);
+  assert.equal(h.engine.getRenderState().thresholdPulse, null);
+  assert.equal(h.engine.getFramePolicy(h.getNow()), 'idle');
 });
 
 const failed = results.filter((r) => !r.ok);

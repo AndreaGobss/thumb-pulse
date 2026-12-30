@@ -408,6 +408,117 @@ export function createEffects() {
     };
   }
 
+  /** Onda d'urto geometrica a doppio tratto stratificato (zero shadowBlur). */
+  function createShockwave(
+    nx,
+    ny,
+    color,
+    now,
+    {
+      coreColor = '#ffffff',
+      startRadiusMul = 0.85,
+      endRadiusMul = 3.0,
+      lineWidth = 4.2,
+      alpha = 0.92,
+      delayMs = 0,
+      durationMs = 360,
+    } = {}
+  ) {
+    return {
+      kind: 'shockwave',
+      nx,
+      ny,
+      color,
+      coreColor,
+      startRadiusMul,
+      endRadiusMul,
+      lineWidth,
+      alpha,
+      delayMs,
+      createdAt: now,
+      durationMs: durationMs + delayMs,
+    };
+  }
+
+  /** Corona poligonale neon in espansione con lieve rotazione (zero shadowBlur). */
+  function createPolyWave(
+    nx,
+    ny,
+    color,
+    now,
+    {
+      coreColor = '#ffffff',
+      sides = 6,
+      startRadiusMul = 0.9,
+      endRadiusMul = 3.3,
+      rotationRad = -Math.PI / 2,
+      spinRad = 0.32,
+      lineWidth = 2.6,
+      alpha = 0.88,
+      delayMs = 0,
+      durationMs = 420,
+    } = {}
+  ) {
+    return {
+      kind: 'polyWave',
+      nx,
+      ny,
+      color,
+      coreColor,
+      sides: Math.max(3, Math.round(sides)),
+      startRadiusMul,
+      endRadiusMul,
+      rotationRad,
+      spinRad,
+      lineWidth,
+      alpha,
+      delayMs,
+      createdAt: now,
+      durationMs: durationMs + delayMs,
+    };
+  }
+
+  /** Scintille radiali lineari ("glint") pre-calcolate alla creazione: 0 allocazioni per frame. */
+  function createGlintSparks(
+    nx,
+    ny,
+    color,
+    now,
+    {
+      accentColor = '#ffffff',
+      count = 12,
+      distancePx = 92,
+      lengthPx = 14,
+      lineWidth = 2.2,
+      durationMs = 420,
+    } = {}
+  ) {
+    const n = Math.max(1, Math.round(count));
+    const sparks = [];
+    const baseAngle = Math.random() * Math.PI * 2;
+    for (let i = 0; i < n; i += 1) {
+      const angle = baseAngle + (i / n) * Math.PI * 2 + randomRange(-0.14, 0.14);
+      sparks.push({
+        cos: Math.cos(angle),
+        sin: Math.sin(angle),
+        distancePx: distancePx * randomRange(0.76, 1.18),
+        lengthPx: lengthPx * randomRange(0.72, 1.25),
+        accent: i % 3 === 0,
+      });
+    }
+    return {
+      kind: 'glintSparks',
+      nx,
+      ny,
+      color,
+      accentColor,
+      lineWidth,
+      sparks,
+      createdAt: now,
+      durationMs,
+    };
+  }
+
   function createMissEffects(targetsToMiss, now) {
     const out = [];
     for (const target of targetsToMiss) {
@@ -581,7 +692,7 @@ export function createEffects() {
       return;
     }
 
-    const intensity = cfg.modeIntensity?.[ms.modeId] ?? 1;
+    const intensity = ms.intensity ?? cfg.modeIntensity?.[ms.modeId] ?? 1;
     if (intensity <= 0.001) {
       return;
     }
@@ -595,11 +706,12 @@ export function createEffects() {
     }
 
     const rgb =
-      ms.modeId === 'zen'
+      ms.rgb ||
+      (ms.modeId === 'zen'
         ? CONFIG.colors.milestonePulseZenRgb || CONFIG.colors.milestonePulseRgb
         : ms.modeId === 'hardcore'
           ? CONFIG.colors.milestonePulseHardcoreRgb || CONFIG.colors.milestonePulseRgb
-          : CONFIG.colors.milestonePulseRgb;
+          : CONFIG.colors.milestonePulseRgb);
 
     // Raggio orizzontale = margine laterale della comfort zone (0 overlap sui target)
     const rx = Math.max(8, width * CONFIG.comfortZone.marginX);
@@ -938,6 +1050,102 @@ export function createEffects() {
           ctx.arc(cx + p.cos * dist, cy + p.sin * dist, p.sizePx * (1 - 0.5 * t), 0, Math.PI * 2);
           ctx.fill();
         }
+      } else if (fx.kind === 'shockwave') {
+        // Onda d'urto circolare a doppio tratto stratificato (zero shadowBlur)
+        const cx = fx.nx * width;
+        const cy = fx.ny * height;
+        const eased = 1 - (1 - t) ** 3;
+        const r = radius * (fx.startRadiusMul + (fx.endRadiusMul - fx.startRadiusMul) * eased);
+        const life = fade ** 1.25 * (fx.alpha ?? 0.92);
+        const lw = Math.max(1.2, (fx.lineWidth || 4.2) * (0.28 + 0.72 * fade));
+
+        ctx.globalAlpha = life * 0.28;
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = lw * 2.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.globalAlpha = life * 0.95;
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.globalAlpha = life * 0.85;
+        ctx.strokeStyle = fx.coreColor || '#ffffff';
+        ctx.lineWidth = Math.max(1, lw * 0.36);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (fx.kind === 'polyWave') {
+        // Corona poligonale neon in espansione con leggera rotazione (coerente con i nodi geometrici)
+        const cx = fx.nx * width;
+        const cy = fx.ny * height;
+        const eased = 1 - (1 - t) ** 3;
+        const r = radius * (fx.startRadiusMul + (fx.endRadiusMul - fx.startRadiusMul) * eased);
+        const rot = (fx.rotationRad || 0) + (fx.spinRad || 0) * eased;
+        const sides = fx.sides || 6;
+        const life = fade ** 1.3 * (fx.alpha ?? 0.88);
+        const lw = Math.max(1.1, (fx.lineWidth || 2.6) * (0.32 + 0.68 * fade));
+
+        const tracePoly = (polyR) => {
+          ctx.beginPath();
+          for (let i = 0; i < sides; i += 1) {
+            const a = rot + (i * Math.PI * 2) / sides;
+            const px = cx + Math.cos(a) * polyR;
+            const py = cy + Math.sin(a) * polyR;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+        };
+
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.globalAlpha = life * 0.25;
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = lw * 2.4;
+        tracePoly(r);
+        ctx.stroke();
+
+        ctx.globalAlpha = life * 0.92;
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = lw;
+        tracePoly(r);
+        ctx.stroke();
+
+        ctx.globalAlpha = life * 0.6;
+        ctx.strokeStyle = fx.coreColor || '#ffffff';
+        ctx.lineWidth = Math.max(1, lw * 0.42);
+        tracePoly(r * 0.86);
+        ctx.stroke();
+        ctx.restore();
+      } else if (fx.kind === 'glintSparks') {
+        // Scintille radiali a micro-segmento nitido (1 pass, zero blur)
+        const cx = fx.nx * width;
+        const cy = fx.ny * height;
+        const eased = 1 - (1 - t) ** 3;
+        const life = fade ** 1.15;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = Math.max(1.1, (fx.lineWidth || 2.2) * (0.35 + 0.65 * fade));
+        ctx.globalAlpha = life * 0.95;
+
+        for (let i = 0; i < fx.sparks.length; i += 1) {
+          const s = fx.sparks[i];
+          const headDist = radius * 0.85 + s.distancePx * eased;
+          const tailLen = s.lengthPx * (0.35 + 0.65 * fade);
+          const tailDist = Math.max(radius * 0.4, headDist - tailLen);
+          ctx.strokeStyle = s.accent ? fx.accentColor : fx.color;
+          ctx.beginPath();
+          ctx.moveTo(cx + s.cos * tailDist, cy + s.sin * tailDist);
+          ctx.lineTo(cx + s.cos * headDist, cy + s.sin * headDist);
+          ctx.stroke();
+        }
+        ctx.restore();
       } else if (fx.kind === 'label') {
         const ft = CONFIG.juice.floatingText;
         const isPerfect = fx.grade === 'perfect';
@@ -983,6 +1191,9 @@ export function createEffects() {
     createSwipeHitEffects,
     createBurstHitEffects,
     createArmEffect,
+    createShockwave,
+    createPolyWave,
+    createGlintSparks,
     createMissEffects,
     getVisualNow,
     getShakeOffset,
