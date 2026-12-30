@@ -53,9 +53,8 @@ export function createLinkClearEngine({
     rechargeProgress: 0,
     rechargeThreshold: cfg.moves.rechargeBase,
     activeColorCount: cfg.rules.colorCount,
-    // Perk attivi della run ottenuti dalle carte in Flow
-    overclockStacks: 0,
-    resonanceStacks: 0,
+    // Buff temporanei armati dalle carte tattiche in Flow (prossima mossa)
+    activeBuffs: { surge: false, impact: false },
     pendingCardChoices: null, // array di 2 carte in attesa di scelta o null
     // Stato specifico modalità Clear
     boardLevel: 1,
@@ -74,6 +73,7 @@ export function createLinkClearEngine({
     lastShuffleAt: null,
     statusBanner: null,
     beamFlashes: [],
+    sparkFlashes: [],
     // Effetti condivisi con core/stage.js
     effects: [],
     shake: null,
@@ -141,7 +141,6 @@ export function createLinkClearEngine({
     state,
     telemetry,
     onCardOffer,
-    onThresholdChanged: () => modes.syncRechargeThreshold(),
   });
 
   const modes = createLinkModes({
@@ -157,7 +156,9 @@ export function createLinkClearEngine({
   });
 
   function refreshLivePreview() {
-    const preview = buildLivePreview(state.activeChain, state.isLoopClosed, board, cfg);
+    const preview = buildLivePreview(state.activeChain, state.isLoopClosed, board, cfg, {
+      impactActive: Boolean(state.activeBuffs.impact),
+    });
     state.specialPreview = preview.specialPreview;
     state.loopTargetType = preview.loopTargetType;
     state.loopPreviewCount = preview.loopPreviewCount;
@@ -198,15 +199,28 @@ export function createLinkClearEngine({
       return;
     }
 
+    const surgeActive = Boolean(state.activeBuffs.surge);
+    const impactActive = Boolean(state.activeBuffs.impact);
+
     const {
       orderedNodes,
       uniqueIds,
       specialResult,
       indirectBlastCount,
+      beamIndirectCount,
+      impactTriggered,
       primaryType,
       usedPrism,
       triggeredSpecials,
-    } = expandCommittedChain(chainNodes, isLoop, board, cfg);
+    } = expandCommittedChain(chainNodes, isLoop, board, cfg, { impactActive });
+
+    // Consuma i buff utilizzati: Surge su ogni catena, Impatto quando detona (catena >= 4)
+    if (surgeActive) {
+      state.activeBuffs.surge = false;
+    }
+    if (impactTriggered) {
+      state.activeBuffs.impact = false;
+    }
 
     for (const node of orderedNodes) {
       node.popped = true;
@@ -224,6 +238,18 @@ export function createLinkClearEngine({
       }
     }
 
+    // Lancia le scariche elettriche degli Arco attivati
+    if (specialResult.sparkArcs.length > 0) {
+      const arcDur = cfg.animation.sparkArcDurationMs ?? 290;
+      for (const arc of specialResult.sparkArcs) {
+        state.sparkFlashes.push({
+          ...arc,
+          createdAt: eventTime,
+          durationMs: arcDur,
+        });
+      }
+    }
+
     const rawChainLen = chainNodes.length;
     const totalCount = orderedNodes.length;
 
@@ -231,9 +257,10 @@ export function createLinkClearEngine({
       totalNodes: totalCount,
       rawChainLen,
       indirectBlastCount,
+      beamIndirectCount,
       isLoop,
       combo: state.combo,
-      overclockBonus: cards.getOverclockBonus(),
+      surgeActive,
       cfg,
     });
 
@@ -308,6 +335,9 @@ export function createLinkClearEngine({
       isLoop,
       usedPrism,
       triggeredSpecials,
+      surgeActive,
+      impactTriggered,
+      usedSpark: specialResult.sparkArcs.length > 0,
       scoreGain,
       chargeGain,
       monsterBonusMove,
@@ -323,20 +353,35 @@ export function createLinkClearEngine({
   function applyEndOfCascadeRewards(cascade, now, lastPos) {
     state.score += cascade.scoreGain;
 
-    const labelText = cascade.isLoop
-      ? `LOOP! +${cascade.scoreGain}`
-      : cascade.triggeredSpecials > 0
-        ? `PULSE! +${cascade.scoreGain}`
-        : `+${cascade.scoreGain}`;
-    const labelColor =
-      cascade.isLoop || cascade.triggeredSpecials > 0 ? cfg.juice.loopGlow : cascade.spec.stroke;
+    let labelText = `+${cascade.scoreGain}`;
+    let labelColor = cascade.spec.stroke;
+    if (cascade.surgeActive) {
+      labelText = `SURGE ×2! +${cascade.scoreGain}`;
+      labelColor = cfg.juice.surgeColor || '#fb7185';
+    } else if (cascade.isLoop) {
+      labelText = `LOOP! +${cascade.scoreGain}`;
+      labelColor = cfg.juice.loopGlow;
+    } else if (cascade.impactTriggered) {
+      labelText = `IMPATTO! +${cascade.scoreGain}`;
+      labelColor = cfg.juice.impactColor || '#facc15';
+    } else if (cascade.usedSpark) {
+      labelText = `ARCO! +${cascade.scoreGain}`;
+      labelColor = cfg.juice.sparkColor || '#a3e635';
+    } else if (cascade.triggeredSpecials > 0) {
+      labelText = `PULSE! +${cascade.scoreGain}`;
+      labelColor = cfg.juice.loopGlow;
+    }
+
     const scoreLabel = effects.createJudgmentLabel(
       lastPos.nx,
       lastPos.ny,
       labelText,
       labelColor,
       now,
-      cascade.isLoop || cascade.triggeredSpecials > 0 || cascade.queue.length >= 5
+      cascade.isLoop ||
+        cascade.surgeActive ||
+        cascade.triggeredSpecials > 0 ||
+        cascade.queue.length >= 5
         ? 'perfect'
         : 'good'
     );
@@ -660,6 +705,9 @@ export function createLinkClearEngine({
 
     state.effects = state.effects.filter((fx) => gameNow - fx.createdAt < fx.durationMs);
     state.beamFlashes = state.beamFlashes.filter((ray) => gameNow - ray.createdAt < ray.durationMs);
+    state.sparkFlashes = state.sparkFlashes.filter(
+      (arc) => gameNow - arc.createdAt < arc.durationMs
+    );
 
     if (state.shake && gameNow - state.shake.startedAt >= state.shake.durationMs) {
       state.shake = null;
@@ -698,6 +746,7 @@ export function createLinkClearEngine({
     state.lastShuffleAt = null;
     state.statusBanner = null;
     state.beamFlashes = [];
+    state.sparkFlashes = [];
     state.effects = [];
     state.shake = null;
     state.hitstop = null;
@@ -727,8 +776,10 @@ export function createLinkClearEngine({
     activeUntilGameNow = 0;
     modes.resetTransient();
     state.armedNodeId = null;
+    state.activeBuffs = { surge: false, impact: false };
     state.statusBanner = null;
     state.beamFlashes = [];
+    state.sparkFlashes = [];
     state.effects = [];
     state.shake = null;
     state.hitstop = null;
@@ -752,9 +803,11 @@ export function createLinkClearEngine({
       state.armedNodeId = null;
     }
 
-    // Se cascata o caduta nodi sono in corso, deferisce lo spawn speciale a fine assestamento
+    // Se cascata o caduta nodi sono in corso, deferisce le mutazioni griglia (`special`/`action`) a fine assestamento
+    const selectedCard = state.pendingCardChoices?.find((c) => c.id === cardId);
+    const mutatesBoard = selectedCard?.kind === 'special' || selectedCard?.kind === 'action';
     const deferBoardMutation =
-      pendingCascade !== null || awaitingSettleCheck || board.hasMovingNodes();
+      mutatesBoard && (pendingCascade !== null || awaitingSettleCheck || board.hasMovingNodes());
     if (deferBoardMutation) {
       awaitingSettleCheck = true;
     }
@@ -783,12 +836,13 @@ export function createLinkClearEngine({
     const isBusy =
       pendingCascade !== null ||
       awaitingSettleCheck ||
-      cards.hasQueuedSpecials() ||
+      cards.hasQueuedActions() ||
       modes.isTransitionPending() ||
       dragPointerId !== null ||
       state.activeChain.length > 0 ||
       state.effects.length > 0 ||
       state.beamFlashes.length > 0 ||
+      state.sparkFlashes.length > 0 ||
       state.shake !== null ||
       state.hitstop !== null ||
       state.milestone !== null ||

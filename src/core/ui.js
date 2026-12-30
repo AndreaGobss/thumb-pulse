@@ -261,22 +261,31 @@ export function createUI({
 
   function getCardIconSvg(card) {
     if (card.special === 'nova') {
-      return '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2"/></svg>';
+      return '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="3.8" fill="currentColor" fill-opacity="0.22"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg>';
     }
     if (card.special === 'prism') {
-      return '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><polygon points="12 7 16 12 12 17 8 12" fill="currentColor" fill-opacity="0.35"/></svg>';
+      return '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><polygon points="12 2.5 20 7.2 20 16.8 12 21.5 4 16.8 4 7.2"/><polygon points="12 7.2 16 12 12 16.8 8 12" fill="currentColor" fill-opacity="0.32"/></svg>';
     }
     if (card.special === 'beam') {
-      return '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><polyline points="16 7 21 12 16 17"/><polyline points="8 7 3 12 8 17"/></svg>';
+      return '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><polyline points="16.5 7.5 21 12 16.5 16.5"/><polyline points="7.5 7.5 3 12 7.5 16.5"/></svg>';
     }
-    if (card.perk === 'overclock') {
-      return '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+    if (card.special === 'spark') {
+      return '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="13.5 2.5 4.5 13.5 11.2 13.5 10.5 21.5 19.5 10.5 12.8 10.5 13.5 2.5" fill="currentColor" fill-opacity="0.22"/></svg>';
     }
-    if (card.perk === 'resonance') {
-      return '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="10" stroke-opacity="0.5"/></svg>';
+    if (card.action === 'converge') {
+      return '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.8" fill="currentColor"/><path d="M4 4l4.8 4.8M8.8 5.4v3.4H5.4M20 4l-4.8 4.8M15.2 5.4v3.4h3.4M4 20l4.8-4.8M8.8 18.6v-3.4H5.4M20 20l-4.8-4.8M15.2 18.6v-3.4h3.4"/></svg>';
+    }
+    if (card.action === 'magnet') {
+      return '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v7a6 6 0 0 0 12 0V5"/><path d="M9.5 5v7a2.5 2.5 0 0 0 5 0V5"/><line x1="6" y1="5" x2="9.5" y2="5"/><line x1="14.5" y1="5" x2="18" y2="5"/><line x1="6" y1="8.5" x2="9.5" y2="8.5"/><line x1="14.5" y1="8.5" x2="18" y2="8.5"/></svg>';
+    }
+    if (card.buff === 'surge') {
+      return '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="5.5 17.5 12 11 18.5 17.5"/><polyline points="5.5 11.5 12 5 18.5 11.5"/></svg>';
+    }
+    if (card.buff === 'impact') {
+      return '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/><line x1="12" y1="2.5" x2="12" y2="5.5"/><line x1="12" y1="18.5" x2="12" y2="21.5"/><line x1="2.5" y1="12" x2="5.5" y2="12"/><line x1="18.5" y1="12" x2="21.5" y2="12"/></svg>';
     }
     // Riserva (+4 Mosse)
-    return '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>';
+    return '<svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5" fill="currentColor" fill-opacity="0.14"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>';
   }
 
   function formatCardMovesBadge(card) {

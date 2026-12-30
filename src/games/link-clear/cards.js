@@ -1,10 +1,11 @@
 import { CONFIG } from '../../config.js';
 
 /**
- * Sistema di carte tattiche per la modalità Flow:
- * - query sui perk permanenti della run (`overclock`, `resonance`);
- * - pesca pesata dei 2 slot su ricarica (speciale + bivio sopravvivenza/perk/speciale);
- * - applicazione della carta scelta, feedback visivi/audio e check anti-deadlock.
+ * Sistema di 9 carte tattiche 100% attive per la modalità Flow (zero perk passivi):
+ * - pescaggio pesato a 2 slot per ruolo (Slot 1: Speciale o Azione board; Slot 2: Buff, Riserva dinamica
+ *   o categoria alternativa) con memoria anti-ripetizione e filtro sui buff già armati;
+ * - coda FIFO sicura per le mutazioni griglia (`special` e `action`) attivate durante cascate/cadute;
+ * - applicazione immediata di `buff` (`surge`, `impact`), `moves` (`reserve`), feedback e anti-deadlock.
  */
 export function createLinkCards({
   getConfig,
@@ -16,43 +17,25 @@ export function createLinkCards({
   state,
   telemetry,
   onCardOffer = null,
-  onThresholdChanged = null,
 }) {
-  // Coda FIFO di nodi speciali attivati dal dock durante cascate/cadute attive
-  let queuedSpecials = [];
+  // Coda FIFO di carte che modificano la griglia (`special` o `action`) toccate durante cascate/cadute
+  let queuedBoardActions = [];
+  let lastOfferSig = '';
 
-  function resetQueuedSpecials() {
-    queuedSpecials = [];
+  function resetQueuedActions() {
+    queuedBoardActions = [];
   }
 
-  function hasQueuedSpecials() {
-    return queuedSpecials.length > 0;
+  function resetDraftHistory() {
+    lastOfferSig = '';
+  }
+
+  function hasQueuedActions() {
+    return queuedBoardActions.length > 0;
   }
 
   function hasPendingOffer() {
     return Array.isArray(state.pendingCardChoices) && state.pendingCardChoices.length > 0;
-  }
-
-  function getResonanceReduction() {
-    const cfg = getConfig();
-    const card = cfg.cards.deck.find((c) => c.perk === 'resonance');
-    return state.resonanceStacks * (card?.thresholdReduction ?? 3);
-  }
-
-  function getOverclockBonus() {
-    const cfg = getConfig();
-    const card = cfg.cards.deck.find((c) => c.perk === 'overclock');
-    return {
-      multiplier: 1 + state.overclockStacks * (card?.scoreBonusPerStack ?? 0.25),
-      minChain: card?.minChainForBonus ?? 5,
-    };
-  }
-
-  function getHudPerkTokens() {
-    const perks = [];
-    if (state.overclockStacks > 0) perks.push(`OC ×${state.overclockStacks}`);
-    if (state.resonanceStacks > 0) perks.push(`-${getResonanceReduction()}`);
-    return perks;
   }
 
   function notifyCardOffer(cards, meta = null) {
@@ -71,60 +54,117 @@ export function createLinkCards({
     );
   }
 
-  function drawCardOffer() {
-    const cfg = getConfig();
+  function pickWeighted(items) {
+    let total = 0;
+    for (const item of items) {
+      total += Math.max(0, item.weight);
+    }
+    if (total <= 0) return items[0]?.card || null;
+    let roll = Math.random() * total;
+    for (const item of items) {
+      roll -= Math.max(0, item.weight);
+      if (roll <= 0) return item.card;
+    }
+    return items[items.length - 1]?.card || null;
+  }
+
+  function buildSingleOffer(cfg) {
     const deck = cfg.cards.deck || [];
     const maxSame = cfg.cards.maxSameSpecialOnBoard ?? 2;
 
     const specialPool = deck.filter(
       (c) => c.kind === 'special' && board.countSpecial(c.special) < maxSame
     );
-    const reserveCard = deck.find((c) => c.id === 'reserve');
-    const perkPool = deck.filter((c) => {
-      if (c.kind !== 'perk') return false;
-      const stacks = c.perk === 'overclock' ? state.overclockStacks : state.resonanceStacks;
-      return stacks < (c.maxStacks ?? 2);
+    const actionPool = deck.filter((c) => c.kind === 'action');
+    const buffPool = deck.filter((c) => {
+      if (c.kind !== 'buff') return false;
+      if (c.buff === 'surge' && state.activeBuffs?.surge) return false;
+      if (c.buff === 'impact' && state.activeBuffs?.impact) return false;
+      return true;
     });
+    const reserveCard = deck.find((c) => c.id === 'reserve') || null;
 
     const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
     const chosen = [];
 
-    // Slot 1: privilegia un nodo speciale (Nova / Prism / Beam) così le carte restano il cuore tattico
-    if (specialPool.length > 0) {
+    // Slot 1: Strumento Board — 70% Speciale (Nova/Prism/Beam/Arco), 30% Azione Board (Convergenza/Calamita)
+    if (specialPool.length > 0 && actionPool.length > 0) {
+      chosen.push(Math.random() < 0.7 ? pickRandom(specialPool) : pickRandom(actionPool));
+    } else if (specialPool.length > 0) {
       chosen.push(pickRandom(specialPool));
-    } else if (perkPool.length > 0) {
-      chosen.push(pickRandom(perkPool));
+    } else if (actionPool.length > 0) {
+      chosen.push(pickRandom(actionPool));
+    } else if (buffPool.length > 0) {
+      chosen.push(pickRandom(buffPool));
     } else if (reserveCard) {
       chosen.push(reserveCard);
     }
 
-    // Slot 2: bivio reale tra sopravvivenza (+4 mosse), un secondo speciale diverso o un perk permanente
-    const slot2Candidates = [];
+    const first = chosen[0] || null;
     const lowMoves = state.movesLeft <= (cfg.cards.lowMovesReserveBias ?? 5);
+    const highMoves = state.movesLeft > (cfg.cards.highMovesReservePenaltyAt ?? 10);
 
-    if (reserveCard && !chosen.some((c) => c.id === reserveCard.id)) {
-      slot2Candidates.push(reserveCard);
-      if (lowMoves) {
-        // Quando sei basso di mosse, quasi sempre hai la scelta "salvati con +4" vs "rischia speciale"
-        slot2Candidates.push(reserveCard, reserveCard);
-      }
-    }
-    for (const perk of perkPool) {
-      if (!chosen.some((c) => c.id === perk.id)) {
-        slot2Candidates.push(perk);
-      }
-    }
-    for (const sp of specialPool) {
-      if (!chosen.some((c) => c.id === sp.id)) {
-        slot2Candidates.push(sp);
-      }
+    // Slot 2: Bivio reale — privilegia una categoria diversa da Slot 1 tra Buff, Riserva dinamica e board tool opposto
+    const slot2Weighted = [];
+
+    if (reserveCard && first?.id !== reserveCard.id) {
+      const reserveWeight = lowMoves ? 3.2 : highMoves ? 0.45 : 1.15;
+      slot2Weighted.push({ card: reserveCard, weight: reserveWeight });
     }
 
-    if (slot2Candidates.length > 0) {
-      chosen.push(pickRandom(slot2Candidates));
+    for (const buff of buffPool) {
+      if (first?.id === buff.id) continue;
+      slot2Weighted.push({ card: buff, weight: 1.35 });
+    }
+
+    if (first?.kind === 'special') {
+      for (const action of actionPool) {
+        slot2Weighted.push({ card: action, weight: 0.75 });
+      }
+      for (const sp of specialPool) {
+        if (sp.id !== first.id) {
+          slot2Weighted.push({ card: sp, weight: 0.35 });
+        }
+      }
+    } else if (first?.kind === 'action') {
+      for (const sp of specialPool) {
+        slot2Weighted.push({ card: sp, weight: 0.95 });
+      }
+      for (const action of actionPool) {
+        if (action.id !== first.id) {
+          slot2Weighted.push({ card: action, weight: 0.2 });
+        }
+      }
+    } else {
+      for (const sp of specialPool) {
+        if (sp.id !== first?.id) slot2Weighted.push({ card: sp, weight: 0.8 });
+      }
+      for (const action of actionPool) {
+        if (action.id !== first?.id) slot2Weighted.push({ card: action, weight: 0.7 });
+      }
+    }
+
+    if (slot2Weighted.length > 0) {
+      const second = pickWeighted(slot2Weighted);
+      if (second) chosen.push(second);
     }
 
     return chosen.slice(0, cfg.cards.choicesPerRecharge || 2);
+  }
+
+  function drawCardOffer() {
+    const cfg = getConfig();
+    let offer = buildSingleOffer(cfg);
+
+    // Anti-ripetizione morbida: riprova fino a 3 volte se esce esattamente la stessa coppia precedente
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const sig = offer.map((c) => c.id).sort().join('|');
+      if (!lastOfferSig || sig !== lastOfferSig) break;
+      offer = buildSingleOffer(cfg);
+    }
+
+    lastOfferSig = offer.map((c) => c.id).sort().join('|');
+    return offer;
   }
 
   function applySpecialSpawnVisual(node, now) {
@@ -155,17 +195,70 @@ export function createLinkCards({
     if (lbl) state.effects.push(lbl);
   }
 
-  function flushQueuedSpecials(now) {
-    let spawnedCount = 0;
-    while (queuedSpecials.length > 0) {
-      const kind = queuedSpecials.shift();
-      const spawned = board.spawnSpecialNode(kind, now);
-      if (spawned) {
-        applySpecialSpawnVisual(spawned, now);
-        spawnedCount += 1;
+  function applyBoardCardEffect(card, now) {
+    if (!card) return false;
+    const host = getHost();
+
+    if (card.kind === 'special' && card.special) {
+      const spawned = board.spawnSpecialNode(card.special, now);
+      applySpecialSpawnVisual(spawned, now);
+      return Boolean(spawned);
+    }
+
+    if (card.kind === 'action' && card.action === 'converge') {
+      const { convertedNodes, targetType } = board.convergeColors(card.maxConvertNodes ?? 6, now);
+      const spec = targetType >= 0 ? renderer.getTypeSpec(targetType) : null;
+      const metrics = host.getMetrics();
+      for (const node of convertedNodes) {
+        const pos = renderer.cellToNormalized(node.visualX ?? node.col, node.visualY, metrics);
+        state.effects.push({
+          kind: 'ring',
+          nx: pos.nx,
+          ny: pos.ny,
+          color: spec?.stroke || card.accent,
+          grade: 'perfect',
+          expandScale: 1.32,
+          lineWidth: 3.6,
+          delayMs: 0,
+          createdAt: now,
+          durationMs: 340,
+        });
+      }
+      state.statusBanner = {
+        text: convertedNodes.length > 0 ? `CONVERGENZA ×${convertedNodes.length}!` : 'CONVERGENZA!',
+        color: spec?.stroke || card.accent,
+        startedAt: now,
+        durationMs: 1200,
+      };
+      return convertedNodes.length > 0;
+    }
+
+    if (card.kind === 'action' && card.action === 'magnet') {
+      const moved = board.magnetizeColors(
+        { clusterMin: card.clusterMin ?? 4, clusterMax: card.clusterMax ?? 6 },
+        now
+      );
+      state.statusBanner = {
+        text: 'CALAMITA ATTIVA!',
+        color: card.accent,
+        startedAt: now,
+        durationMs: 1200,
+      };
+      return moved > 0;
+    }
+
+    return false;
+  }
+
+  function flushQueuedActions(now) {
+    let appliedCount = 0;
+    while (queuedBoardActions.length > 0) {
+      const card = queuedBoardActions.shift();
+      if (applyBoardCardEffect(card, now)) {
+        appliedCount += 1;
       }
     }
-    return spawnedCount;
+    return appliedCount;
   }
 
   function chooseCard(cardId, now, { deferBoardMutation = false } = {}) {
@@ -181,27 +274,32 @@ export function createLinkCards({
       state.movesLeft = Math.min(cfg.moves.maxMovesCap, state.movesLeft + card.moves);
     }
 
-    if (card.kind === 'special' && card.special) {
+    const mutatesBoard = card.kind === 'special' || card.kind === 'action';
+    if (mutatesBoard) {
       if (deferBoardMutation) {
-        // Evita di trasformare nodi mentre cascata/refill stanno modificando la griglia
-        queuedSpecials.push(card.special);
+        // Evita conflitti mentre cascata o caduta gravitazionale stanno modificando la griglia
+        queuedBoardActions.push({ ...card });
       } else {
-        const spawned = board.spawnSpecialNode(card.special, now);
-        applySpecialSpawnVisual(spawned, now);
+        applyBoardCardEffect(card, now);
       }
-    } else if (card.kind === 'perk') {
-      if (card.perk === 'overclock') {
-        state.overclockStacks += 1;
-      } else if (card.perk === 'resonance') {
-        state.resonanceStacks += 1;
-        onThresholdChanged?.();
+    } else if (card.kind === 'buff') {
+      if (card.buff === 'surge') {
+        state.activeBuffs.surge = true;
+        state.statusBanner = {
+          text: 'SURGE ×2 PRONTO!',
+          color: card.accent,
+          startedAt: now,
+          durationMs: 1250,
+        };
+      } else if (card.buff === 'impact') {
+        state.activeBuffs.impact = true;
+        state.statusBanner = {
+          text: 'IMPATTO 3×3 PRONTO!',
+          color: card.accent,
+          startedAt: now,
+          durationMs: 1250,
+        };
       }
-      state.statusBanner = {
-        text: `${card.title.toUpperCase()} ATTIVO!`,
-        color: card.accent,
-        startedAt: now,
-        durationMs: 1300,
-      };
     } else if (card.kind === 'moves') {
       const bonusLabel = effects.createJudgmentLabel(
         0.5,
@@ -222,7 +320,7 @@ export function createLinkCards({
 
     notifyCardOffer(null);
 
-    if (!deferBoardMutation && !board.hasAnyValidPair(cfg.rules.allowDiagonals)) {
+    if (mutatesBoard && !deferBoardMutation && !board.hasAnyValidPair(cfg.rules.allowDiagonals)) {
       board.shufflePreservingCounts(now);
       state.lastShuffleAt = now;
       telemetry.shufflesCount += 1;
@@ -232,13 +330,11 @@ export function createLinkCards({
   }
 
   return {
-    resetQueuedSpecials,
-    hasQueuedSpecials,
+    resetQueuedActions,
+    resetDraftHistory,
+    hasQueuedActions,
     hasPendingOffer,
-    flushQueuedSpecials,
-    getResonanceReduction,
-    getOverclockBonus,
-    getHudPerkTokens,
+    flushQueuedActions,
     drawCardOffer,
     notifyCardOffer,
     applySpecialSpawnVisual,

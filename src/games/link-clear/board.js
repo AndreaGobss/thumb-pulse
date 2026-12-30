@@ -24,7 +24,7 @@ export function createLinkBoard(initialConfig) {
     return {
       id: nextNodeId++,
       type, // 0..colorCount-1 per nodi normali, -1 per nodi speciali neutri
-      special, // null | 'nova' | 'prism' | 'beam'
+      special, // null | 'nova' | 'prism' | 'beam' | 'spark'
       col,
       row,
       visualX,
@@ -227,6 +227,197 @@ export function createLinkBoard(initialConfig) {
       endCol: maxCol,
       endRow: maxRow,
     };
+  }
+
+  function getMostCommonNormalType() {
+    const counts = new Map();
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const node = grid[r][c];
+        if (!node || node.popped || node.special || node.type < 0) continue;
+        counts.set(node.type, (counts.get(node.type) || 0) + 1);
+      }
+    }
+    let bestType = -1;
+    let bestCount = 0;
+    for (const [type, count] of counts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestType = type;
+      }
+    }
+    return bestType;
+  }
+
+  /**
+   * Restituisce fino a `maxCount` nodi normali attivi del colore `targetType` più vicini a `sparkNode`
+   * (escludendo eventuali `excludedIds` già in catena/blast). Usato dallo speciale `spark` (Arco).
+   */
+  function getSparkTargets(sparkNode, targetType, maxCount = 5, excludedIds = null) {
+    const effectiveType = targetType >= 0 ? targetType : getMostCommonNormalType();
+    if (effectiveType < 0 || maxCount <= 0) return [];
+
+    const candidates = [];
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const node = grid[r][c];
+        if (!node || node.popped || node.special || node.type !== effectiveType) continue;
+        if (node.id === sparkNode.id) continue;
+        if (excludedIds && excludedIds.has(node.id)) continue;
+        candidates.push(node);
+      }
+    }
+
+    candidates.sort((a, b) => {
+      const da = Math.hypot(a.col - sparkNode.col, a.row - sparkNode.row);
+      const db = Math.hypot(b.col - sparkNode.col, b.row - sparkNode.row);
+      if (Math.abs(da - db) > 1e-6) return da - db;
+      if (a.row !== b.row) return a.row - b.row;
+      return a.col - b.col;
+    });
+
+    return candidates.slice(0, maxCount);
+  }
+
+  /**
+   * Azione tattica Convergenza: converte fino a `maxConvert` nodi del colore meno presente
+   * nel colore dominante sulla griglia, privilegiando quelli più vicini al cluster dominante
+   * e preservando tutti i nodi speciali.
+   */
+  function convergeColors(maxConvert = 6, now = 0) {
+    const byType = new Map();
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const node = grid[r][c];
+        if (!node || node.popped || node.special || node.type < 0) continue;
+        if (!byType.has(node.type)) byType.set(node.type, []);
+        byType.get(node.type).push(node);
+      }
+    }
+
+    const entries = Array.from(byType.entries()).sort((a, b) => a[1].length - b[1].length);
+    if (entries.length < 2) {
+      return { convertedNodes: [], sourceType: -1, targetType: -1 };
+    }
+
+    const [sourceType, sourceNodes] = entries[0];
+    const [targetType, targetNodes] = entries[entries.length - 1];
+
+    const ranked = [...sourceNodes].sort((a, b) => {
+      let minA = Infinity;
+      let minB = Infinity;
+      for (const t of targetNodes) {
+        const da = Math.hypot(a.col - t.col, a.row - t.row);
+        const db = Math.hypot(b.col - t.col, b.row - t.row);
+        if (da < minA) minA = da;
+        if (db < minB) minB = db;
+      }
+      return minA - minB;
+    });
+
+    const selected = ranked.slice(0, Math.max(1, maxConvert));
+    for (const node of selected) {
+      node.type = targetType;
+      node.specialSpawnAt = now;
+    }
+
+    guaranteeAtLeastOnePair();
+    return { convertedNodes: selected, sourceType, targetType };
+  }
+
+  /**
+   * Azione tattica Calamita: ridistribuisce i tipi dei nodi normali preservando esattamente
+   * i conteggi per colore e i nodi speciali, aggregandoli in vene ortogonali da 3–4 nodi
+   * per sbloccare una griglia frammentata senza regalare loop 2×3 istantanei.
+   */
+  function magnetizeColors({ clusterMin = 3, clusterMax = 4 } = {}, now = 0) {
+    const normalNodes = [];
+    const byCoord = new Map();
+    const counts = new Map();
+
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const node = grid[r][c];
+        if (!node || node.popped || node.special || node.type < 0) continue;
+        normalNodes.push(node);
+        byCoord.set(`${c},${r}`, node);
+        counts.set(node.type, (counts.get(node.type) || 0) + 1);
+      }
+    }
+
+    if (normalNodes.length < 2) return 0;
+
+    const unassigned = new Set(normalNodes);
+    const minSize = Math.max(2, Math.round(clusterMin));
+    const maxSize = Math.max(minSize, Math.round(clusterMax));
+    const ORTHO_DIRS = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+
+    function getUnassignedNeighbors(node) {
+      const out = [];
+      for (const [dc, dr] of ORTHO_DIRS) {
+        const neighbor = byCoord.get(`${node.col + dc},${node.row + dr}`);
+        if (neighbor && unassigned.has(neighbor)) {
+          out.push(neighbor);
+        }
+      }
+      return out;
+    }
+
+    while (unassigned.size > 0) {
+      const activeColors = Array.from(counts.entries())
+        .filter(([, count]) => count > 0)
+        .map(([type]) => type);
+      if (activeColors.length === 0) break;
+
+      for (let i = activeColors.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = activeColors[i];
+        activeColors[i] = activeColors[j];
+        activeColors[j] = tmp;
+      }
+
+      for (const color of activeColors) {
+        const rem = counts.get(color) || 0;
+        if (rem <= 0 || unassigned.size === 0) continue;
+
+        const targetSize = Math.min(
+          rem,
+          unassigned.size,
+          minSize + Math.floor(Math.random() * (maxSize - minSize + 1))
+        );
+
+        const pool = Array.from(unassigned);
+        const seed = pool[Math.floor(Math.random() * pool.length)];
+        const cluster = [seed];
+        unassigned.delete(seed);
+
+        const frontier = getUnassignedNeighbors(seed);
+        while (cluster.length < targetSize && frontier.length > 0) {
+          const idx = Math.floor(Math.random() * frontier.length);
+          const next = frontier.splice(idx, 1)[0];
+          if (!unassigned.has(next)) continue;
+          unassigned.delete(next);
+          cluster.push(next);
+          for (const nb of getUnassignedNeighbors(next)) {
+            frontier.push(nb);
+          }
+        }
+
+        for (const node of cluster) {
+          node.type = color;
+          node.shuffleAt = now;
+        }
+        counts.set(color, rem - cluster.length);
+      }
+    }
+
+    guaranteeAtLeastOnePair();
+    return normalNodes.length;
   }
 
   function guaranteeAtLeastOnePair() {
@@ -524,6 +715,9 @@ export function createLinkBoard(initialConfig) {
     spawnSpecialNode,
     getNovaBlastNodes,
     getBeamLine,
+    getSparkTargets,
+    convergeColors,
+    magnetizeColors,
     findAllOfType,
     removeAndRefill,
     removeAndCompact,

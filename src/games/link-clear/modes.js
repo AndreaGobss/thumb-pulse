@@ -29,7 +29,7 @@ export function createLinkModes({
     const raw = cfg.moves.rechargeBase + tierIndex * cfg.moves.rechargeStep;
     const capped = Math.min(cfg.moves.rechargeMaxThreshold, raw);
     const floor = Math.min(cfg.moves.minThresholdFloor ?? 12, cfg.moves.rechargeBase);
-    return Math.max(floor, capped - cards.getResonanceReduction());
+    return Math.max(floor, capped);
   }
 
   function syncRechargeThreshold() {
@@ -80,7 +80,7 @@ export function createLinkModes({
     queuedCardOffer = false;
     pendingNextBoardAt = null;
     queuedClearPrism = false;
-    cards.resetQueuedSpecials();
+    cards.resetQueuedActions();
   }
 
   function resetForStart() {
@@ -89,8 +89,7 @@ export function createLinkModes({
     state.movesUsed = 0;
     state.recharges = 0;
     state.rechargeProgress = 0;
-    state.overclockStacks = 0;
-    state.resonanceStacks = 0;
+    state.activeBuffs = { surge: false, impact: false };
     state.rechargeThreshold = getRechargeThresholdForTier(0);
     state.boardLevel = 1;
     state.perfectClears = 0;
@@ -98,6 +97,7 @@ export function createLinkModes({
     state.activeColorCount = computeActiveColorCount();
     clearPrismsEarnedThisBoard = 0;
     carryOverClearPrism = false;
+    cards.resetDraftHistory();
     resetTransient();
   }
 
@@ -274,9 +274,9 @@ export function createLinkModes({
     const cfg = getConfig();
     const host = getHost();
 
-    // 1. Applica eventuali nodi speciali scelti dal dock mentre la cascata/caduta era in corso,
-    //    così compaiono sulla griglia ormai ferma e sono conteggiati nel cap della prossima pesca.
-    cards.flushQueuedSpecials(gameNow);
+    // 1. Applica eventuali carte board (`special` o `action`) toccate dal dock mentre cascata/caduta
+    //    erano in corso, così agiscono sulla griglia ferma e rientrano nel cap della prossima pesca.
+    cards.flushQueuedActions(gameNow);
 
     // 2. Se in questo turno hai completato una barra ricarica, pesca le 2 nuove carte
     //    (sovrascrivendo eventuali carte precedenti non ancora usate) PRIMA del check Game Over.
@@ -411,8 +411,6 @@ export function createLinkModes({
 
     const isLowMoves = state.movesLeft <= cfg.moves.lowMovesThreshold;
     const progressDisplay = Math.floor(state.rechargeProgress);
-    const perks = cards.getHudPerkTokens();
-    const perkSuffix = perks.length > 0 ? ` · ${perks.join(' ')}` : '';
     const barLabel = cfg.cards.enabled ? 'CARTA' : `+${cfg.moves.rechargeReward} MOSSE`;
 
     return {
@@ -427,7 +425,7 @@ export function createLinkModes({
         lowRatio: 0,
         pulseWhenLow: false,
       },
-      badgeText: `${barLabel} · ${progressDisplay}/${state.rechargeThreshold}${perkSuffix}`,
+      badgeText: `${barLabel} · ${progressDisplay}/${state.rechargeThreshold}`,
       badgeColor:
         state.activeColorCount > cfg.rules.colorCount
           ? CONFIG.colors.hudComboAccent

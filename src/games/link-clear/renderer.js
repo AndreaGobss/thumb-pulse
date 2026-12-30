@@ -110,7 +110,7 @@ export function createLinkRenderer(getConfig) {
   }
 
   function ensureSpriteBucket(layout, dpr, cfg) {
-    const key = `${layout.nodeRadius.toFixed(2)}|${dpr}|${cfg.juice.loopGlow}|${cfg.juice.novaColor}|${cfg.juice.novaCore}|${cfg.juice.beamColor}|${cfg.juice.beamCore}|${cfg.juice.prismColor}`;
+    const key = `${layout.nodeRadius.toFixed(2)}|${dpr}|${cfg.juice.loopGlow}|${cfg.juice.novaColor}|${cfg.juice.novaCore}|${cfg.juice.beamColor}|${cfg.juice.beamCore}|${cfg.juice.prismColor}|${cfg.juice.sparkColor}|${cfg.juice.sparkCore}`;
     if (key !== spriteBucketKey) {
       spriteBucketKey = key;
       spriteCache.clear();
@@ -250,6 +250,38 @@ export function createLinkRenderer(getConfig) {
       sctx.strokeStyle = isSelected ? '#ffffff' : core;
       sctx.stroke();
       sctx.restore();
+    } else if (special === 'spark') {
+      const outer = cfg.juice.sparkColor || '#a3e635';
+      const core = cfg.juice.sparkCore || '#ecfccb';
+      sctx.save();
+      sctx.shadowColor = outer;
+      sctx.shadowBlur = blur;
+      const g = sctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
+      g.addColorStop(0, rgba(core, 0.65));
+      g.addColorStop(0.62, rgba(outer, 0.36));
+      g.addColorStop(1, rgba(outer, 0.82));
+      sctx.fillStyle = g;
+      sctx.beginPath();
+      sctx.arc(0, 0, r, 0, Math.PI * 2);
+      sctx.fill();
+      sctx.lineWidth = 2.6;
+      sctx.strokeStyle = isSelected ? '#ffffff' : core;
+      sctx.stroke();
+      sctx.restore();
+
+      // Fulmine centrale nitido
+      sctx.save();
+      sctx.fillStyle = '#ffffff';
+      sctx.beginPath();
+      sctx.moveTo(r * 0.12, -r * 0.56);
+      sctx.lineTo(-r * 0.36, r * 0.05);
+      sctx.lineTo(-r * 0.02, r * 0.05);
+      sctx.lineTo(-r * 0.14, r * 0.56);
+      sctx.lineTo(r * 0.36, -r * 0.06);
+      sctx.lineTo(r * 0.02, -r * 0.06);
+      sctx.closePath();
+      sctx.fill();
+      sctx.restore();
     } else if (special === 'prism') {
       // Halo prismatico pre-sfocato (la sfumatura rotante interna resta live ma senza shadowBlur)
       sctx.save();
@@ -336,6 +368,15 @@ export function createLinkRenderer(getConfig) {
         shape: 'circle',
         stroke: cfg.juice.beamColor || '#38bdf8',
         fill: 'rgba(56, 189, 248, 0.30)',
+      };
+    }
+    if (special === 'spark') {
+      return {
+        id: -1,
+        name: 'Arco',
+        shape: 'circle',
+        stroke: cfg.juice.sparkColor || '#a3e635',
+        fill: 'rgba(163, 230, 53, 0.30)',
       };
     }
     if (special === 'prism') {
@@ -530,6 +571,108 @@ export function createLinkRenderer(getConfig) {
       ctx.restore();
     }
 
+    ctx.restore();
+  }
+
+  /**
+   * Disegna le scariche elettriche dello speciale Arco (`spark`) sia in anteprima live sia allo sparo.
+   * Segmentazione a 3 tratti con scostamento perpendicolare deterministico (zero shadowBlur a 120Hz).
+   */
+  function drawSparkArcs(ctx, layout, arcs, cfg, { isPreview = false, now = 0 } = {}) {
+    if (!arcs || arcs.length === 0) return;
+
+    const outerColor = cfg.juice.sparkColor || '#a3e635';
+    const coreColor = cfg.juice.sparkCore || '#ecfccb';
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (let i = 0; i < arcs.length; i += 1) {
+      const arc = arcs[i];
+      let alpha = 1;
+      let widthMul = 1;
+      if (isPreview) {
+        alpha = 0.62 + 0.18 * Math.sin(now * 0.016 + i * 1.1);
+        widthMul = 0.78;
+      } else {
+        const age = now - arc.createdAt;
+        const dur = arc.durationMs || cfg.animation.sparkArcDurationMs || 290;
+        if (age < 0 || age >= dur) continue;
+        const t = age / dur;
+        alpha = (1 - t) ** 1.35;
+        widthMul = 1.25 - 0.45 * t;
+      }
+
+      const a = cellCenterPx(arc.fromCol, arc.fromRow, layout);
+      const b = cellCenterPx(arc.toCol, arc.toRow, layout);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const jag = Math.min(layout.cellSize * 0.24, len * 0.12);
+      const sign = (arc.toCol + arc.toRow + i) % 2 === 0 ? 1 : -1;
+
+      const m1x = a.x + dx * 0.34 + nx * jag * sign;
+      const m1y = a.y + dy * 0.34 + ny * jag * sign;
+      const m2x = a.x + dx * 0.68 - nx * jag * 0.85 * sign;
+      const m2y = a.y + dy * 0.68 - ny * jag * 0.85 * sign;
+
+      const traceBolt = () => {
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(m1x, m1y);
+        ctx.lineTo(m2x, m2y);
+        ctx.lineTo(b.x, b.y);
+      };
+
+      ctx.globalAlpha = alpha * 0.28;
+      ctx.strokeStyle = arc.color || outerColor;
+      ctx.lineWidth = Math.max(6, layout.nodeRadius * 0.46 * widthMul);
+      traceBolt();
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha * 0.72;
+      ctx.strokeStyle = arc.color || outerColor;
+      ctx.lineWidth = Math.max(3, layout.nodeRadius * 0.24 * widthMul);
+      traceBolt();
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha * 0.96;
+      ctx.strokeStyle = coreColor;
+      ctx.lineWidth = Math.max(1.6, layout.nodeRadius * 0.11 * widthMul);
+      traceBolt();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  /** Mirino oro attorno al nodo finale quando il buff Impatto sta per detonare un 3×3. */
+  function drawImpactReticle(ctx, layout, centerNode, cfg, now) {
+    if (!centerNode) return;
+    const { x, y } = cellCenterPx(centerNode.visualX ?? centerNode.col, centerNode.visualY, layout);
+    const r = layout.nodeRadius * (1.36 + 0.06 * Math.sin(now * 0.012));
+    const color = cfg.juice.impactColor || '#facc15';
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = rgba(color, 0.9);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const tickIn = r * 0.82;
+    const tickOut = r * 1.18;
+    for (let i = 0; i < 4; i += 1) {
+      const a = (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * tickIn, Math.sin(a) * tickIn);
+      ctx.lineTo(Math.cos(a) * tickOut, Math.sin(a) * tickOut);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -757,6 +900,25 @@ export function createLinkRenderer(getConfig) {
         ctx.stroke();
       }
       ctx.restore();
+    } else if (node.special === 'spark') {
+      const outer = cfg.juice.sparkColor || '#a3e635';
+      const pulse = 1 + Math.sin(now * 0.011) * 0.06;
+
+      ctx.strokeStyle = rgba(outer, isSelected ? 0.92 : 0.48);
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.18 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (bodySprite) {
+        ctx.drawImage(
+          bodySprite.canvas,
+          -bodySprite.halfCss,
+          -bodySprite.halfCss,
+          bodySprite.sizeCss,
+          bodySprite.sizeCss
+        );
+      }
     }
 
     if (isArmed) {
@@ -865,6 +1027,10 @@ export function createLinkRenderer(getConfig) {
       const hasPrism = chain.some((n) => n.special === 'prism');
       const hasNova = chain.some((n) => n.special === 'nova');
       const hasBeam = chain.some((n) => n.special === 'beam');
+      const hasSpark = chain.some((n) => n.special === 'spark');
+      const impactTriggered = Boolean(state.specialPreview?.impactTriggered);
+      const surgeArmed = Boolean(state.activeBuffs?.surge);
+      const surgePrefix = surgeArmed ? 'SURGE ×2 · ' : '';
       const lastNormal = [...chain].reverse().find((n) => !n.special);
       const spec = getTypeSpec(lastNormal?.type ?? 0, lastNormal ? null : chain[0].special);
 
@@ -879,16 +1045,34 @@ export function createLinkRenderer(getConfig) {
             : '';
         text =
           cfg.rules.loopMode === 'clear-color'
-            ? `LOOP · ×${count} ${spec.name.toUpperCase()}`
+            ? `${surgePrefix}LOOP · ×${count} ${spec.name.toUpperCase()}`
             : `LOOP BONUS · ×${count}${clearPrismTag}`;
-        accent = clearPrismTag ? cfg.juice.prismColor : cfg.juice.loopGlow;
-      } else if (hasNova || hasBeam) {
-        const tag = hasNova && hasBeam ? 'NOVA + BEAM' : hasNova ? 'NOVA 3×3' : 'BEAM';
-        text = `${tag} · ×${totalEstimate}`;
-        accent = hasNova ? cfg.juice.novaCore : cfg.juice.beamCore;
+        accent = surgeArmed
+          ? cfg.juice.surgeColor || '#fb7185'
+          : clearPrismTag
+            ? cfg.juice.prismColor
+            : cfg.juice.loopGlow;
+      } else if (impactTriggered) {
+        text = `${surgePrefix}IMPATTO 3×3 · ×${totalEstimate}`;
+        accent = surgeArmed
+          ? cfg.juice.surgeColor || '#fb7185'
+          : cfg.juice.impactColor || '#facc15';
+      } else if (hasNova || hasBeam || hasSpark) {
+        const tags = [];
+        if (hasNova) tags.push('NOVA');
+        if (hasBeam) tags.push('BEAM');
+        if (hasSpark) tags.push('ARCO');
+        text = `${surgePrefix}${tags.join(' + ')} · ×${totalEstimate}`;
+        accent = surgeArmed
+          ? cfg.juice.surgeColor || '#fb7185'
+          : hasSpark && !hasNova && !hasBeam
+            ? cfg.juice.sparkColor || '#a3e635'
+            : hasNova
+              ? cfg.juice.novaCore
+              : cfg.juice.beamCore;
       } else if (hasPrism) {
-        text = `PRISM · CATENA ×${chain.length}`;
-        accent = cfg.juice.prismColor;
+        text = `${surgePrefix}PRISM · CATENA ×${chain.length}`;
+        accent = surgeArmed ? cfg.juice.surgeColor || '#fb7185' : cfg.juice.prismColor;
       } else {
         const monsterTag =
           !cfg.noRefill && chain.length >= (cfg.moves.monsterChainBonusMovesAt || 10)
@@ -902,12 +1086,14 @@ export function createLinkRenderer(getConfig) {
           state.canEarnClearPrism
             ? ' · +PRISM!'
             : '';
-        text = `CATENA ×${chain.length}${monsterTag || clearPrismTag}`;
-        accent = monsterTag
-          ? CONFIG.colors.uiSuccess
-          : clearPrismTag
-            ? cfg.juice.prismColor
-            : spec.stroke;
+        text = `${surgePrefix}CATENA ×${chain.length}${monsterTag || clearPrismTag}`;
+        accent = surgeArmed
+          ? cfg.juice.surgeColor || '#fb7185'
+          : monsterTag
+            ? CONFIG.colors.uiSuccess
+            : clearPrismTag
+              ? cfg.juice.prismColor
+              : spec.stroke;
       }
     } else if (showBanner) {
       text = banner.text;
@@ -915,6 +1101,17 @@ export function createLinkRenderer(getConfig) {
     } else if (isShuffle) {
       text = 'RIMESCOLATO';
       accent = CONFIG.colors.uiAccent;
+    } else if (state.activeBuffs?.surge || state.activeBuffs?.impact) {
+      if (state.activeBuffs.surge && state.activeBuffs.impact) {
+        text = 'SURGE ×2 · IMPATTO 3×3 PRONTI';
+        accent = cfg.juice.surgeColor || '#fb7185';
+      } else if (state.activeBuffs.surge) {
+        text = 'SURGE ×2 PRONTO · PROSSIMA CATENA';
+        accent = cfg.juice.surgeColor || '#fb7185';
+      } else {
+        text = 'IMPATTO 3×3 PRONTO · CATENA 4+';
+        accent = cfg.juice.impactColor || '#facc15';
+      }
     }
 
     if (!text) return;
@@ -959,12 +1156,18 @@ export function createLinkRenderer(getConfig) {
     traceRoundedRect(ctx, layout.boardX, layout.boardY, layout.boardW, layout.boardH, 22);
     ctx.clip();
 
-    // 1. Scie laser Beam in anteprima durante il drag + flash laser allo sparo
+    // 1. Scie laser Beam + scariche elettriche Arco (anteprima durante drag e flash allo sparo)
     if (preview?.beamRays?.length > 0) {
       drawBeamRays(ctx, layout, preview.beamRays, cfg, { isPreview: true, now: visualNow });
     }
     if (state.beamFlashes?.length > 0) {
       drawBeamRays(ctx, layout, state.beamFlashes, cfg, { isPreview: false, now: visualNow });
+    }
+    if (preview?.sparkArcs?.length > 0) {
+      drawSparkArcs(ctx, layout, preview.sparkArcs, cfg, { isPreview: true, now: visualNow });
+    }
+    if (state.sparkFlashes?.length > 0) {
+      drawSparkArcs(ctx, layout, state.sparkFlashes, cfg, { isPreview: false, now: visualNow });
     }
 
     // 2. Linea di collegamento catena
@@ -1003,6 +1206,10 @@ export function createLinkRenderer(getConfig) {
           beamAngleRad,
         });
       }
+    }
+
+    if (preview?.impactTriggered && preview.impactCenter) {
+      drawImpactReticle(ctx, layout, preview.impactCenter, cfg, visualNow);
     }
 
     ctx.restore();

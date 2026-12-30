@@ -283,19 +283,23 @@
         aria-label="Carte tattiche disponibili"
         hidden
       >
-        <div id="card-dock-tooltip" class="card-dock-tooltip" role="tooltip" hidden>
-          <div class="card-dock-tooltip-top">
-            <span id="card-dock-tooltip-title" class="card-dock-tooltip-title"></span>
-            <span id="card-dock-tooltip-badge" class="card-dock-tooltip-badge"></span>
+        <div class="card-dock-anchor">
+          <div class="card-dock-above">
+            <div id="card-dock-tooltip" class="card-dock-tooltip" role="tooltip" hidden>
+              <div class="card-dock-tooltip-top">
+                <span id="card-dock-tooltip-title" class="card-dock-tooltip-title"></span>
+                <span id="card-dock-tooltip-badge" class="card-dock-tooltip-badge"></span>
+              </div>
+              <p id="card-dock-tooltip-desc" class="card-dock-tooltip-desc"></p>
+            </div>
+
+            <div id="card-dock-prompt" class="card-dock-prompt" aria-live="polite" hidden>
+              0 mosse · scegli una carta
+            </div>
           </div>
-          <p id="card-dock-tooltip-desc" class="card-dock-tooltip-desc"></p>
-        </div>
 
-        <div id="card-dock-prompt" class="card-dock-prompt" aria-live="polite" hidden>
-          0 mosse · scegli una carta
+          <div id="card-dock-list" class="card-dock-list"></div>
         </div>
-
-        <div id="card-dock-list" class="card-dock-list"></div>
       </aside>
 
       <!-- Overlay Game Over (Arcade / Hardcore) -->

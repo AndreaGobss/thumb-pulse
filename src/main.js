@@ -69,6 +69,9 @@ function bootstrap() {
     initialModeId: CONFIG.storage.defaultMode,
     initialHapticsEnabled: initialSettings.hapticsEnabled,
     onPhaseChange(snapshot) {
+      if (snapshot.modeId === 'linkFlow') {
+        syncLinkBoardBottom();
+      }
       ui?.syncPhase(snapshot);
     },
     onGameOver({
@@ -179,12 +182,20 @@ function bootstrap() {
     },
   });
 
+  /** Espone il bordo inferiore effettivo della griglia LinkClear per centrare il #card-dock sotto di essa. */
+  function syncLinkBoardBottom() {
+    const layout = games['link-clear'].renderer.getLayout(stage.getMetrics());
+    const bottomPx = Math.round(layout.boardY + layout.boardH);
+    document.documentElement.style.setProperty('--link-board-bottom', `${bottomPx}px`);
+  }
+
   function handleResize() {
     const rect = canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     const safeAreaTop = readSafeAreaTopPx();
 
     stage.resize(rect.width, rect.height, dpr, safeAreaTop);
+    syncLinkBoardBottom();
     input.updateBounds();
     session.renderCurrentFrame();
   }

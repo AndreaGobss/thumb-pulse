@@ -9,6 +9,11 @@ const importProject = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
 const { resolveLinkConfig, LINK_CONFIG } = await importProject('src/games/link-clear/config.js');
 const { createLinkClearEngine } = await importProject('src/games/link-clear/engine.js');
+const { createLinkBoard } = await importProject('src/games/link-clear/board.js');
+const {
+  resolveChainSpecialEffects,
+  computeChainReward,
+} = await importProject('src/games/link-clear/chain-rules.js');
 const { createClassicEngine } = await importProject('src/games/classic/engine.js');
 const { createEffects } = await importProject('src/core/effects.js');
 const { createUI } = await importProject('src/core/ui.js');
@@ -187,11 +192,11 @@ async function test(name, fn) {
 }
 
 // 1. Config & layout separation
-await test('Config reserves bottomRatio 0.85 for linkFlow and keeps 0.90 for linkClear', () => {
+await test('Config reserves extra bottom space for linkFlow while keeping default bottomRatio for linkClear', () => {
   const flowCfg = resolveLinkConfig('linkFlow');
   const clearCfg = resolveLinkConfig('linkClear');
-  assert.equal(flowCfg.grid.bottomRatio, 0.85);
-  assert.equal(clearCfg.grid.bottomRatio, 0.90);
+  assert.ok(flowCfg.grid.bottomRatio < clearCfg.grid.bottomRatio, 'Flow bottomRatio should be smaller than Clear');
+  assert.equal(clearCfg.grid.bottomRatio, LINK_CONFIG.grid.bottomRatio);
 
   const hFlow = createHarness({ modeId: 'linkFlow', width: 360, height: 640 });
   const hClear = createHarness({ modeId: 'linkClear', width: 360, height: 640 });
@@ -406,10 +411,13 @@ await test('Activating special card during active cascade defers spawn safely un
   });
   h.stepMs(1000);
 
-  h.engine.debugTriggerCardOffer();
-  const offer = h.offers[h.offers.length - 1].cards;
-  const specialCard = offer.find((c) => c.kind === 'special');
-  assert.ok(specialCard, 'Slot 1 should offer a special card on clean board');
+  let specialCard = null;
+  for (let tries = 0; tries < 20 && !specialCard; tries += 1) {
+    h.engine.debugTriggerCardOffer();
+    const offer = h.offers[h.offers.length - 1].cards;
+    specialCard = offer.find((c) => c.kind === 'special') || null;
+  }
+  assert.ok(specialCard, 'Draft should offer a special card');
 
   let chain = h.findValidChain(3);
   if (!chain) chain = h.findValidPair();
@@ -439,6 +447,135 @@ await test('Activating special card during active cascade defers spawn safely un
   assert.equal(specialsAfter.length, 1, 'Deferred special node must spawn cleanly after settle');
   assert.equal(specialsAfter[0].popped, false);
   assert.equal(specialsAfter[0].falling, false);
+});
+
+// 6B. New 9-card active deck invariants & mechanics (Arco, Convergenza, Calamita, Surge, Impatto, Beam parity)
+await test('9 active cards: zero passive perks, moves >= 1, Arco/Convergenza/Calamita/Surge/Impatto & Beam parity work', () => {
+  const cfg = resolveLinkConfig('linkFlow');
+  assert.equal(cfg.cards.deck.length, 9);
+  assert.equal(cfg.cards.deck.some((c) => c.kind === 'perk'), false, 'Zero passive perks allowed');
+  assert.equal(cfg.cards.deck.every((c) => c.moves >= 1), true, 'Every card must grant >= 1 move');
+
+  // 1) Arco (spark): hits up to 5 nearest normal nodes of chain color
+  const board = createLinkBoard(cfg);
+  board.reset(cfg, 5);
+  for (let i = 0; i < 40; i += 1) if (!board.updatePhysics(0.05, 0).anyMoving) break;
+  const grid = board.getGrid();
+  // Ensure plenty of type 0 nodes exist
+  for (let r = 0; r < 4; r += 1) {
+    for (let c = 0; c < 4; c += 1) {
+      grid[r][c].type = 0;
+      grid[r][c].special = null;
+    }
+  }
+  const normalStart = grid[0][0];
+  const sparkNode = grid[0][1];
+  sparkNode.special = 'spark';
+  sparkNode.type = -1;
+  const sparkRes = resolveChainSpecialEffects([normalStart, sparkNode], board, cfg);
+  assert.equal(sparkRes.sparkArcs.length, 5, 'Arco should hit 5 nearest same-color nodes');
+  assert.equal(sparkRes.extraNodes.length, 5);
+
+  // 2) Beam parity charge vs Nova blast charge
+  const novaReward = computeChainReward({
+    totalNodes: 7, rawChainLen: 2, indirectBlastCount: 5, beamIndirectCount: 0,
+    isLoop: false, combo: 0, surgeActive: false, cfg,
+  });
+  const beamReward = computeChainReward({
+    totalNodes: 7, rawChainLen: 2, indirectBlastCount: 5, beamIndirectCount: 5,
+    isLoop: false, combo: 0, surgeActive: false, cfg,
+  });
+  assert.ok(beamReward.chargeGain > novaReward.chargeGain, 'Beam indirect charge should use 0.55 parity factor');
+
+  // 3) Surge: x2 score + +50% charge capped at +6
+  const baseRew = computeChainReward({
+    totalNodes: 10, rawChainLen: 10, indirectBlastCount: 0,
+    isLoop: false, combo: 0, surgeActive: false, cfg,
+  });
+  const surgeRew = computeChainReward({
+    totalNodes: 10, rawChainLen: 10, indirectBlastCount: 0,
+    isLoop: false, combo: 0, surgeActive: true, cfg,
+  });
+  assert.equal(surgeRew.scoreGain, baseRew.scoreGain * 2);
+  assert.equal(Number((surgeRew.chargeGain - baseRew.chargeGain).toFixed(2)), 6, 'Surge bonus charge must cap at +6');
+
+  // 4) Impatto: 3x3 on tail node only when chain >= 4
+  const shortChain = [grid[1][0], grid[1][1], grid[1][2]];
+  const longChain = [grid[1][0], grid[1][1], grid[1][2], grid[1][3]];
+  const impactShort = resolveChainSpecialEffects(shortChain, board, cfg, { impactActive: true });
+  assert.equal(impactShort.impactTriggered, false);
+  const impactLong = resolveChainSpecialEffects(longChain, board, cfg, { impactActive: true });
+  assert.equal(impactLong.impactTriggered, true);
+  assert.equal(impactLong.impactCenter.id, longChain[3].id);
+  assert.ok(impactLong.extraNodes.length >= 4, 'Impatto should blast 3x3 around tail node');
+
+  // 5) Convergenza: converts up to 6 rarest normal nodes into dominant color, preserves specials
+  const specialsBeforeConv = board.countSpecial();
+  const conv = board.convergeColors(6, 100);
+  assert.ok(conv.convertedNodes.length >= 1 && conv.convertedNodes.length <= 6);
+  assert.equal(board.countSpecial(), specialsBeforeConv, 'Convergenza must preserve special nodes');
+  assert.ok(conv.convertedNodes.every((n) => n.type === conv.targetType));
+
+  // 6) Calamita: preserves exact color counts and specials untouched
+  const countsBefore = new Map();
+  for (const n of grid.flat()) {
+    if (n && !n.special) countsBefore.set(n.type, (countsBefore.get(n.type) || 0) + 1);
+  }
+  const sparkPosBefore = { col: sparkNode.col, row: sparkNode.row, special: sparkNode.special };
+  board.magnetizeColors({ clusterMin: 4, clusterMax: 6 }, 200);
+  const countsAfter = new Map();
+  for (const n of grid.flat()) {
+    if (n && !n.special) countsAfter.set(n.type, (countsAfter.get(n.type) || 0) + 1);
+  }
+  assert.deepEqual(countsAfter, countsBefore, 'Calamita must preserve exact color counts');
+  assert.equal(board.getNode(sparkPosBefore.col, sparkPosBefore.row).special, 'spark');
+});
+
+// 6C. Engine lifecycle for Surge and Impatto buffs (consumption & preservation on < 4)
+await test('Engine Surge consumes on next chain; Impatto stays armed on <4 and triggers on 4+', () => {
+  const h = createHarness({
+    modeId: 'linkFlow',
+    overrides: {
+      moves: { rechargeBase: 99, initialMoves: 10 },
+      cards: {
+        deck: LINK_CONFIG.cards.deck.filter((c) => c.id === 'surge' || c.id === 'impact'),
+      },
+    },
+  });
+  h.stepMs(1000);
+
+  // Trigger offer -> must contain surge & impact
+  h.engine.debugTriggerCardOffer();
+  const offer1 = h.offers[h.offers.length - 1].cards;
+  assert.ok(offer1.some((c) => c.id === 'impact'));
+  assert.equal(h.engine.chooseCard('impact'), true);
+  assert.equal(h.engine.getRenderState().activeBuffs.impact, true);
+
+  // Commit a 2-node pair -> Impatto MUST stay armed
+  const pair = h.findValidPair();
+  h.dragChain(pair);
+  h.stepMs(1200);
+  assert.equal(h.engine.getRenderState().activeBuffs.impact, true, 'Impatto must not waste on 2-node pair');
+
+  // Force a 4-node chain -> Impatto detonates and is consumed
+  const grid = h.engine.getRenderState().grid;
+  for (let c = 0; c < 4; c += 1) {
+    grid[3][c].type = 0;
+    grid[3][c].special = null;
+  }
+  h.dragChain([grid[3][0], grid[3][1], grid[3][2], grid[3][3]]);
+  assert.equal(h.engine.getRenderState().activeBuffs.impact, false, 'Impatto must consume on 4+ chain');
+  h.stepMs(1400);
+
+  // Arm Surge (+1 move) -> consumed on very next chain
+  h.engine.debugTriggerCardOffer();
+  const movesBeforeSurge = h.engine.getSummaryState().movesLeft;
+  assert.equal(h.engine.chooseCard('surge'), true);
+  assert.equal(h.engine.getSummaryState().movesLeft, movesBeforeSurge + 1);
+  assert.equal(h.engine.getRenderState().activeBuffs.surge, true);
+  const pair2 = h.findValidPair();
+  h.dragChain(pair2);
+  assert.equal(h.engine.getRenderState().activeBuffs.surge, false, 'Surge must consume on next chain');
 });
 
 // 7. Frame policy with cards in dock
@@ -582,7 +719,9 @@ await test('UI #card-dock: short tap activates; 260ms long-press shows tooltip &
       onChooseCard: (id) => chosen.push(id),
     });
 
-    const sampleCards = [LINK_CONFIG.cards.deck[0], LINK_CONFIG.cards.deck[3]]; // nova (+2), reserve (+4)
+    const novaCard = LINK_CONFIG.cards.deck.find((c) => c.id === 'nova');
+    const reserveCard = LINK_CONFIG.cards.deck.find((c) => c.id === 'reserve');
+    const sampleCards = [novaCard, reserveCard]; // nova (+2), reserve (+4)
     ui.syncPhase({ phase: 'playing', modeId: 'linkFlow', resuming: false, resumeStep: 0 });
     ui.showCardChoices(sampleCards, { urgent: false, replaced: false });
 
@@ -636,6 +775,19 @@ await test('UI #card-dock: short tap activates; 260ms long-press shows tooltip &
     // Pause hides dock cleanly
     ui.syncPhase({ phase: 'paused', modeId: 'linkFlow', resuming: false, resumeStep: 0 });
     assert.equal(dock.hidden, true);
+
+    // All 9 cards render unique SVG icons and valid +N badges
+    ui.syncPhase({ phase: 'playing', modeId: 'linkFlow', resuming: false, resumeStep: 0 });
+    const iconSet = new Set();
+    for (const card of LINK_CONFIG.cards.deck) {
+      ui.showCardChoices([card], { urgent: false, replaced: true });
+      assert.equal(list.children.length, 1);
+      assert.equal(list.children[0]._movesEl.textContent, `+${card.moves}`);
+      const svgMatch = list.children[0].innerHTML.match(/<svg[\s\S]*?<\/svg>/);
+      assert.ok(svgMatch, `Card ${card.id} must render an SVG icon`);
+      iconSet.add(svgMatch[0]);
+    }
+    assert.equal(iconSet.size, 9, 'All 9 active cards must have distinct SVG icons');
   } finally {
     globalThis.document = prevDocument;
   }

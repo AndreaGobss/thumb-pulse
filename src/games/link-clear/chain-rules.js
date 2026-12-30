@@ -1,6 +1,7 @@
 /**
  * Regole pure di collegamento, chiusura Loop, risoluzione nodi speciali
- * (`nova`, `prism`, `beam` + reazioni a catena BFS) e calcolo ricompense di LinkClear.
+ * (`nova`, `prism`, `beam`, `spark` + reazioni a catena BFS + buff `impact`/`surge`)
+ * e calcolo ricompense di LinkClear.
  *
  * Nessuno stato mutabile: ogni funzione riceve configurazione, board e catena in ingresso.
  */
@@ -81,18 +82,41 @@ export function getBeamAxisForChain(chain, beamIndex) {
   return { dc: 1, dr: 0 };
 }
 
+function getSparkTargetTypeForChain(chain, sparkIndex) {
+  for (let i = sparkIndex - 1; i >= 0; i -= 1) {
+    if (!chain[i].special) return chain[i].type;
+  }
+  for (let i = sparkIndex + 1; i < chain.length; i += 1) {
+    if (!chain[i].special) return chain[i].type;
+  }
+  return -1;
+}
+
 /**
- * Calcola l'effetto combinato di tutti i nodi speciali (`nova` e `beam`) toccati dalla catena,
- * incluse eventuali reazioni a catena se un'esplosione colpisce un altro `nova`/`beam` sulla griglia.
+ * Calcola l'effetto combinato di tutti i nodi speciali (`nova`, `beam`, `spark`) toccati dalla catena,
+ * dell'eventuale buff `impact` (detonazione 3×3 sull'ultimo nodo se catena >= 4)
+ * e delle relative reazioni a catena BFS se un'esplosione colpisce altri speciali sulla griglia.
  */
-export function resolveChainSpecialEffects(chain, board, cfg) {
+export function resolveChainSpecialEffects(chain, board, cfg, options = {}) {
   const blastNodeIds = new Set();
   const extraNodes = [];
   const beamRays = [];
   const beamAnglesById = new Map();
+  const sparkArcs = [];
+  const beamHitIds = new Set();
 
   if (!chain || chain.length < 2) {
-    return { blastNodeIds, extraNodes, beamRays, beamAnglesById, triggeredSpecials: 0 };
+    return {
+      blastNodeIds,
+      extraNodes,
+      beamRays,
+      beamAnglesById,
+      sparkArcs,
+      beamIndirectCount: 0,
+      impactTriggered: false,
+      impactCenter: null,
+      triggeredSpecials: 0,
+    };
   }
 
   const chainIds = new Set(chain.map((n) => n.id));
@@ -100,7 +124,16 @@ export function resolveChainSpecialEffects(chain, board, cfg) {
     blastNodeIds.add(id);
   }
 
-  // BFS reazioni a catena: ogni entry è { node, dc, dr }
+  const deck = cfg.cards?.deck || [];
+  const sparkCard = deck.find((c) => c.special === 'spark');
+  const sparkTargetCount = sparkCard?.sparkTargets ?? 5;
+  const impactCard = deck.find((c) => c.buff === 'impact');
+  const impactMinLen = impactCard?.minChainLength ?? 4;
+
+  const lastNormalInChain = [...chain].reverse().find((n) => !n.special);
+  const fallbackChainType = lastNormalInChain ? lastNormalInChain.type : -1;
+
+  // BFS reazioni a catena: ogni entry è { kind, node, dc, dr, targetType }
   const triggerQueue = [];
   const triggeredIds = new Set();
 
@@ -108,22 +141,43 @@ export function resolveChainSpecialEffects(chain, board, cfg) {
     const node = chain[i];
     if (node.special === 'nova') {
       triggeredIds.add(node.id);
-      triggerQueue.push({ node, dc: 0, dr: 0 });
+      triggerQueue.push({ kind: 'nova', node, dc: 0, dr: 0, targetType: -1 });
     } else if (node.special === 'beam') {
       const axis = getBeamAxisForChain(chain, i);
       triggeredIds.add(node.id);
-      triggerQueue.push({ node, dc: axis.dc, dr: axis.dr });
+      triggerQueue.push({ kind: 'beam', node, dc: axis.dc, dr: axis.dr, targetType: -1 });
+    } else if (node.special === 'spark') {
+      triggeredIds.add(node.id);
+      triggerQueue.push({
+        kind: 'spark',
+        node,
+        dc: 0,
+        dr: 0,
+        targetType: getSparkTargetTypeForChain(chain, i),
+      });
+    }
+  }
+
+  // Buff Impatto: se attivo e la catena raggiunge almeno 4 nodi, l'ultimo nodo detona un 3×3
+  let impactTriggered = false;
+  let impactCenter = null;
+  if (options.impactActive && chain.length >= impactMinLen) {
+    const tail = chain[chain.length - 1];
+    impactTriggered = true;
+    impactCenter = tail;
+    if (tail.special !== 'nova') {
+      triggerQueue.push({ kind: 'impact-nova', node: tail, dc: 0, dr: 0, targetType: -1 });
     }
   }
 
   let qIdx = 0;
   while (qIdx < triggerQueue.length) {
-    const { node, dc, dr } = triggerQueue[qIdx++];
+    const { kind, node, dc, dr, targetType } = triggerQueue[qIdx++];
     let hitNodes = [];
 
-    if (node.special === 'nova') {
+    if (kind === 'nova' || kind === 'impact-nova') {
       hitNodes = board.getNovaBlastNodes(node);
-    } else if (node.special === 'beam') {
+    } else if (kind === 'beam') {
       const line = board.getBeamLine(node, dc, dr);
       hitNodes = line.nodes;
       beamAnglesById.set(node.id, Math.atan2(line.dr, line.dc));
@@ -135,19 +189,43 @@ export function resolveChainSpecialEffects(chain, board, cfg) {
         endRow: line.endRow,
         color: cfg.juice.beamColor,
       });
+    } else if (kind === 'spark') {
+      hitNodes = board.getSparkTargets(node, targetType, sparkTargetCount, blastNodeIds);
+      for (const hit of hitNodes) {
+        sparkArcs.push({
+          sparkId: node.id,
+          fromCol: node.col,
+          fromRow: node.row,
+          toCol: hit.col,
+          toRow: hit.row,
+          color: cfg.juice.sparkColor || '#a3e635',
+        });
+      }
     }
 
     for (const hit of hitNodes) {
       if (!blastNodeIds.has(hit.id)) {
         blastNodeIds.add(hit.id);
         extraNodes.push(hit);
+        if (kind === 'beam') {
+          beamHitIds.add(hit.id);
+        }
       }
-      // Reazione a catena se il blast colpisce un altro Nova o Beam
-      if ((hit.special === 'nova' || hit.special === 'beam') && !triggeredIds.has(hit.id)) {
+      // Reazione a catena se il blast colpisce un altro Nova, Beam o Arco
+      if (
+        (hit.special === 'nova' || hit.special === 'beam' || hit.special === 'spark') &&
+        !triggeredIds.has(hit.id)
+      ) {
         triggeredIds.add(hit.id);
         const nextDc = Math.sign(hit.col - node.col) || 1;
         const nextDr = Math.sign(hit.row - node.row);
-        triggerQueue.push({ node: hit, dc: nextDc, dr: nextDr });
+        triggerQueue.push({
+          kind: hit.special,
+          node: hit,
+          dc: nextDc,
+          dr: nextDr,
+          targetType: fallbackChainType,
+        });
       }
     }
   }
@@ -157,14 +235,18 @@ export function resolveChainSpecialEffects(chain, board, cfg) {
     extraNodes,
     beamRays,
     beamAnglesById,
-    triggeredSpecials: triggeredIds.size,
+    sparkArcs,
+    beamIndirectCount: beamHitIds.size,
+    impactTriggered,
+    impactCenter,
+    triggeredSpecials: triggeredIds.size + (impactTriggered ? 1 : 0),
   };
 }
 
 /**
- * Costruisce lo stato di anteprima live durante il drag (raggi Beam, blast Nova/chain, Loop target).
+ * Costruisce lo stato di anteprima live durante il drag (raggi Beam, archi Spark, blast Nova/Impatto, Loop target).
  */
-export function buildLivePreview(chain, isLoopClosed, board, cfg) {
+export function buildLivePreview(chain, isLoopClosed, board, cfg, options = {}) {
   if (!chain || chain.length < 2) {
     return {
       specialPreview: null,
@@ -173,7 +255,7 @@ export function buildLivePreview(chain, isLoopClosed, board, cfg) {
     };
   }
 
-  const specialPreview = resolveChainSpecialEffects(chain, board, cfg);
+  const specialPreview = resolveChainSpecialEffects(chain, board, cfg, options);
 
   if (isLoopClosed && cfg.rules.loopMode === 'clear-color') {
     const lastNormal = [...chain].reverse().find((n) => !n.special);
@@ -192,13 +274,13 @@ export function buildLivePreview(chain, isLoopClosed, board, cfg) {
 
 /**
  * Espande una catena confermata con:
- * 1. nodi indiretti colpiti da Nova / Beam (e relative reazioni a catena);
+ * 1. nodi indiretti colpiti da Nova / Beam / Arco / Impatto (e relative reazioni a catena);
  * 2. tutti gli altri nodi dello stesso colore se è un Loop in modalità `clear-color`.
  */
-export function expandCommittedChain(chainNodes, isLoop, board, cfg) {
+export function expandCommittedChain(chainNodes, isLoop, board, cfg, options = {}) {
   const orderedNodes = [...chainNodes];
   const uniqueIds = new Set(orderedNodes.map((n) => n.id));
-  const specialResult = resolveChainSpecialEffects(chainNodes, board, cfg);
+  const specialResult = resolveChainSpecialEffects(chainNodes, board, cfg, options);
 
   let indirectBlastCount = 0;
   for (const extra of specialResult.extraNodes) {
@@ -235,6 +317,8 @@ export function expandCommittedChain(chainNodes, isLoop, board, cfg) {
     uniqueIds,
     specialResult,
     indirectBlastCount,
+    beamIndirectCount: specialResult.beamIndirectCount,
+    impactTriggered: specialResult.impactTriggered,
     primaryType,
     usedPrism,
     triggeredSpecials,
@@ -244,17 +328,18 @@ export function expandCommittedChain(chainNodes, isLoop, board, cfg) {
 /**
  * Calcola punteggio e carica barra mosse:
  * - i nodi della catena seguono la curva non lineare (2->0.5, 3->2, 4+->len + 0.4*(len-4));
- * - i nodi indiretti distrutti da Nova/Beam danno punteggio pieno ma contribuiscono
- *   con `blastChargeFactor` (0.45) alla barra mosse per evitare loop infiniti di carte;
- * - Overclock potenzia lo score delle catene 5+.
+ * - i nodi indiretti distrutti da Nova/Arco/Impatto contribuiscono con `blastChargeFactor` (0.45),
+ *   mentre quelli colpiti da Beam usano `beamBlastChargeFactor` (0.55) per compensare le diagonali corte;
+ * - se `surgeActive` è armato: ×2 punti e +50% carica (cap bonus +6 per impedire infiniti).
  */
 export function computeChainReward({
   totalNodes,
   rawChainLen,
   indirectBlastCount,
+  beamIndirectCount = 0,
   isLoop,
   combo,
-  overclockBonus,
+  surgeActive = false,
   cfg,
 }) {
   const s = cfg.scoring;
@@ -262,11 +347,9 @@ export function computeChainReward({
   const lenMul = 1 + Math.max(0, rawChainLen - 2) * s.chainMultiplierStep;
   const loopMul = isLoop ? s.loopScoreMultiplier : 1;
   const streakBonus = Math.min(s.maxStreakBonus, combo * s.streakBonusStep);
-  const oc = overclockBonus || { multiplier: 1, minChain: 5 };
-  const overclockMul = rawChainLen >= oc.minChain || isLoop ? oc.multiplier : 1;
 
-  const scoreGain = Math.round(
-    totalNodes * s.basePerNode * lenMul * loopMul * (1 + streakBonus) * overclockMul
+  let scoreGain = Math.round(
+    totalNodes * s.basePerNode * lenMul * loopMul * (1 + streakBonus)
   );
 
   let baseCharge;
@@ -279,10 +362,24 @@ export function computeChainReward({
       rawChainLen + Math.max(0, rawChainLen - 4) * (m.chainChargeBonusPerExtra ?? 0.4);
   }
 
-  const blastCharge = indirectBlastCount * (m.blastChargeFactor ?? 0.45);
-  const chargeGain = isLoop
+  const beamNodes = Math.min(indirectBlastCount, Math.max(0, beamIndirectCount));
+  const otherBlastNodes = Math.max(0, indirectBlastCount - beamNodes);
+  const baseBlastFactor = m.blastChargeFactor ?? 0.45;
+  const beamBlastFactor = m.beamBlastChargeFactor ?? baseBlastFactor;
+  const blastCharge = otherBlastNodes * baseBlastFactor + beamNodes * beamBlastFactor;
+
+  let chargeGain = isLoop
     ? Math.min(m.loopChargeCap, Math.max(baseCharge, totalNodes * 0.7))
     : baseCharge + blastCharge;
+
+  if (surgeActive) {
+    const surgeCard = cfg.cards?.deck?.find((c) => c.buff === 'surge');
+    const scoreMul = surgeCard?.scoreMultiplier ?? 2;
+    const chargeBonusRatio = surgeCard?.chargeBonusRatio ?? 0.5;
+    const maxBonusCharge = surgeCard?.maxBonusCharge ?? 6;
+    scoreGain = Math.round(scoreGain * scoreMul);
+    chargeGain += Math.min(maxBonusCharge, chargeGain * chargeBonusRatio);
+  }
 
   const monsterBonusMove =
     !cfg.noRefill && !isLoop && rawChainLen >= (m.monsterChainBonusMovesAt ?? 10) ? 1 : 0;

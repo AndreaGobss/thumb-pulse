@@ -634,40 +634,60 @@ body {
 }
 
 /* ---------- Dock non-bloccante Carte tattiche (LinkClear Flow) ---------- */
-/* Zero backdrop-filter: sopra il canvas 120Hz su mobile eviterebbe il compositing leggero */
+/* Zero backdrop-filter: sopra il canvas 120Hz su mobile preserva compositing leggero */
 .card-dock {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: calc(var(--safe-bottom) + 12px);
+  top: var(--link-board-bottom, 80%);
+  bottom: var(--safe-bottom);
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
   padding: 0 16px;
   pointer-events: none;
   z-index: 3;
 }
 
+.card-dock-anchor {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.card-dock-above {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
 .card-dock-tooltip {
   --card-accent: var(--ui-accent);
   pointer-events: none;
-  width: min(304px, calc(100vw - 32px));
-  padding: 11px 13px;
-  border-radius: 16px;
-  border: 1.5px solid color-mix(in srgb, var(--card-accent) 52%, rgba(255, 255, 255, 0.14));
-  background: rgba(12, 17, 30, 0.96);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.56);
+  width: min(332px, calc(100vw - 28px));
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #121827;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.48);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 7px;
   animation: card-tooltip-in 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes card-tooltip-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.96);
+    transform: translateY(6px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -677,60 +697,65 @@ body {
 
 .card-dock-tooltip-top {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
 .card-dock-tooltip-title {
-  font-size: 0.95rem;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.04rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   color: var(--text-primary);
+}
+
+.card-dock-tooltip-title::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--card-accent);
+  flex-shrink: 0;
 }
 
 .card-dock-tooltip-badge {
   flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.7rem;
-  font-weight: 800;
-  letter-spacing: 0.03em;
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--card-accent);
-  background: color-mix(in srgb, var(--card-accent) 18%, rgba(15, 20, 34, 0.9));
-  border: 1px solid color-mix(in srgb, var(--card-accent) 44%, transparent);
 }
 
 .card-dock-tooltip-desc {
-  font-size: 0.78rem;
-  line-height: 1.35;
-  color: var(--text-secondary);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: rgba(248, 250, 252, 0.78);
 }
 
 .card-dock-prompt {
   pointer-events: none;
-  padding: 4px 12px;
+  padding: 5px 13px;
   border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #fecdd3;
-  background: rgba(136, 19, 55, 0.88);
-  border: 1px solid rgba(251, 113, 133, 0.65);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
-  animation: card-prompt-pulse 1.15s ease-in-out infinite;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #fda4af;
+  background: rgba(28, 16, 26, 0.94);
+  border: 1px solid rgba(251, 113, 133, 0.36);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  animation: card-prompt-pulse 1.4s ease-in-out infinite;
 }
 
 @keyframes card-prompt-pulse {
   0%,
   100% {
-    opacity: 0.9;
-    transform: scale(1);
+    opacity: 0.88;
   }
   50% {
     opacity: 1;
-    transform: scale(1.03);
   }
 }
 
@@ -739,21 +764,17 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
+  gap: 18px;
 }
 
 .card-dock-list.is-refreshed {
-  animation: card-dock-refresh 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: card-dock-refresh 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes card-dock-refresh {
   0% {
-    opacity: 0.55;
-    transform: translateY(6px) scale(0.92);
-  }
-  65% {
-    opacity: 1;
-    transform: translateY(-2px) scale(1.04);
+    opacity: 0.6;
+    transform: translateY(5px) scale(0.95);
   }
   100% {
     opacity: 1;
@@ -762,7 +783,7 @@ body {
 }
 
 .card-dock.is-nudged .card-dock-list {
-  animation: card-dock-nudge 0.26s ease-out;
+  animation: card-dock-nudge 0.24s ease-out;
 }
 
 @keyframes card-dock-nudge {
@@ -782,47 +803,44 @@ body {
   --card-accent: var(--ui-accent);
   pointer-events: auto;
   position: relative;
-  width: 68px;
-  height: 58px;
-  border-radius: 18px;
-  border: 1.5px solid color-mix(in srgb, var(--card-accent) 52%, rgba(255, 255, 255, 0.14));
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--card-accent) 22%, rgba(15, 20, 34, 0.96)),
-    rgba(13, 18, 32, 0.96)
-  );
+  width: 96px;
+  height: 92px;
+  padding: 10px 8px 8px;
+  border-radius: 22px;
+  border: 1.5px solid color-mix(in srgb, var(--card-accent) 26%, rgba(255, 255, 255, 0.22));
+  background: rgba(19, 25, 40, 0.96);
   color: var(--card-accent);
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   cursor: pointer;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
-  transition: transform 0.11s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 24px rgba(0, 0, 0, 0.38);
+  transition: transform 0.11s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .card-dock-btn.is-pressing {
-  transform: scale(0.93);
-  border-color: var(--card-accent);
+  transform: scale(0.94);
+  background: rgba(26, 35, 55, 0.98);
+  border-color: color-mix(in srgb, var(--card-accent) 52%, rgba(255, 255, 255, 0.3));
 }
 
 .card-dock-btn.is-inspecting {
-  transform: scale(1.06);
-  border-color: var(--card-accent);
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--card-accent) 42%, transparent),
-    0 10px 24px rgba(0, 0, 0, 0.48);
+  transform: translateY(-2px);
+  background: rgba(24, 32, 52, 0.98);
+  border-color: color-mix(in srgb, var(--card-accent) 78%, rgba(255, 255, 255, 0.22));
 }
 
 .card-dock.is-urgent .card-dock-btn {
-  border-color: color-mix(in srgb, var(--card-accent) 78%, #ffffff);
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--card-accent) 34%, transparent),
-    0 10px 24px rgba(0, 0, 0, 0.48);
-  animation: card-dock-urgent-btn 1.15s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--card-accent) 68%, rgba(255, 255, 255, 0.26));
+  animation: card-dock-urgent-btn 1.4s ease-in-out infinite;
 }
 
 .card-dock.is-urgent .card-dock-btn.is-pressing,
@@ -833,10 +851,10 @@ body {
 @keyframes card-dock-urgent-btn {
   0%,
   100% {
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
   50% {
-    transform: translateY(-2px) scale(1.04);
+    transform: translateY(-2px);
   }
 }
 
@@ -848,23 +866,12 @@ body {
 }
 
 .card-dock-moves {
-  position: absolute;
-  top: -7px;
-  right: -7px;
-  min-width: 26px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.7rem;
-  font-weight: 800;
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
-  color: #0b0e17;
-  background: var(--card-accent);
-  border: 2px solid #0b0e17;
+  color: color-mix(in srgb, var(--card-accent) 42%, #f8fafc);
   pointer-events: none;
 }
 

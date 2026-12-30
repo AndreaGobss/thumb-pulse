@@ -8,9 +8,9 @@ export const LINK_CONFIG = {
     cols: 7,
     rows: 8,
     marginXRatio: 0.055, // margine laterale minimo rispetto alla larghezza canvas
-    topRatio: 0.22, // inizio area utile sotto HUD (protetto comunque da safe-area)
-    bottomRatio: 0.90, // margine inferiore per comfort pollice
-    minTopHudReservePx: 126, // spazio minimo riservato sopra la griglia per Score/Mosse/Barra
+    topRatio: 0.18, // inizio area utile sotto HUD (protetto comunque da safe-area)
+    bottomRatio: 0.84, // margine inferiore per comfort pollice
+    minTopHudReservePx: 100, // spazio minimo riservato sopra la griglia per Score/Mosse/Barra
     boardPaddingPx: 10, // respiro interno dentro il frame della griglia
     nodeRadiusRatio: 0.36, // raggio visivo del nodo in frazione del lato cella
     tapHitRadiusRatio: 0.50, // hit-test generoso su pointerdown (intera cella)
@@ -46,17 +46,19 @@ export const LINK_CONFIG = {
     tripleCharge: 2.0, // carica per catena da 3 nodi
     chainChargeBonusPerExtra: 0.4, // bonus efficienza per ogni nodo oltre il 4° nella catena
     loopChargeCap: 8, // tetto carica da un Loop (forte, ma impedisce mosse infinite)
-    blastChargeFactor: 0.45, // frazione di carica data dai nodi indiretti distrutti da Nova/Beam
+    blastChargeFactor: 0.45, // frazione di carica data dai nodi indiretti distrutti da Nova/Arco/Impatto
+    beamBlastChargeFactor: 0.55, // leggero boost carica per Beam (compensa le diagonali corte su 7×8)
     monsterChainBonusMovesAt: 10, // +1 mossa istantanea su catena non-loop costruita >= 10 nodi
     lowMovesThreshold: 4, // soglia sotto cui il contatore mosse pulsa in rosso
   },
 
-  // Sistema di carte tattiche su ricarica in modalità Flow (unica fonte dei nodi speciali)
+  // Sistema di 9 carte 100% attive su ricarica in modalità Flow (zero perk passivi)
   cards: {
     enabled: true,
     choicesPerRecharge: 2,
     maxSameSpecialOnBoard: 2, // evita accumulo eccessivo dello stesso nodo speciale
-    lowMovesReserveBias: 5, // sotto questa soglia propone più spesso Riserva (+4 Mosse) nello slot 2
+    lowMovesReserveBias: 5, // <= 5 mosse: peso alto (3×) per Riserva nello slot 2
+    highMovesReservePenaltyAt: 10, // > 10 mosse: riduce comparsa di Riserva per favorire varietà tattica
     deck: [
       {
         id: 'nova',
@@ -64,7 +66,7 @@ export const LINK_CONFIG = {
         special: 'nova',
         title: 'Nova 3×3',
         badge: '+2 Mosse',
-        desc: 'Genera un nodo esplosivo 3×3 sulla griglia.',
+        desc: 'Genera un nodo esplosivo che detona un’area 3×3 sulla griglia.',
         moves: 2,
         accent: '#fb923c',
       },
@@ -74,7 +76,7 @@ export const LINK_CONFIG = {
         special: 'prism',
         title: 'Prism',
         badge: '+2 Mosse',
-        desc: 'Jolly ponte: collega e cambia colore nella stessa catena.',
+        desc: 'Jolly ponte: collega e cambia colore dentro la stessa catena.',
         moves: 2,
         accent: '#e879f9',
       },
@@ -89,38 +91,71 @@ export const LINK_CONFIG = {
         accent: '#38bdf8',
       },
       {
-        id: 'reserve',
-        kind: 'moves',
-        title: 'Riserva',
-        badge: '+4 Mosse',
-        desc: 'Ricarica sicura di mosse extra per allungare la run.',
-        moves: 4,
-        accent: '#34d399',
+        id: 'spark',
+        kind: 'special',
+        special: 'spark',
+        sparkTargets: 5,
+        title: 'Arco',
+        badge: '+2 Mosse',
+        desc: 'Fulmina fino a 5 nodi vicini dello stesso colore della tua catena.',
+        moves: 2,
+        accent: '#a3e635',
       },
       {
-        id: 'overclock',
-        kind: 'perk',
-        perk: 'overclock',
-        maxStacks: 2,
-        scoreBonusPerStack: 0.25,
-        minChainForBonus: 5,
-        title: 'Overclock',
+        id: 'converge',
+        kind: 'action',
+        action: 'converge',
+        maxConvertNodes: 6,
+        title: 'Convergenza',
         badge: '+2 Mosse',
-        desc: '+25% punti su tutte le catene 5+ fino a fine partita.',
+        desc: 'Converte fino a 6 nodi del colore più raro nel colore dominante.',
+        moves: 2,
+        accent: '#f472b6',
+      },
+      {
+        id: 'magnet',
+        kind: 'action',
+        action: 'magnet',
+        clusterMin: 3,
+        clusterMax: 4,
+        title: 'Calamita',
+        badge: '+2 Mosse',
+        desc: 'Avvicina i nodi dello stesso colore in gruppi giocabili senza toccare gli speciali.',
+        moves: 2,
+        accent: '#a78bfa',
+      },
+      {
+        id: 'surge',
+        kind: 'buff',
+        buff: 'surge',
+        scoreMultiplier: 2,
+        chargeBonusRatio: 0.5,
+        maxBonusCharge: 6,
+        title: 'Surge',
+        badge: '+1 Mossa',
+        desc: 'La prossima catena vale ×2 punti e +50% carica barra (max +6).',
+        moves: 1,
+        accent: '#fb7185',
+      },
+      {
+        id: 'impact',
+        kind: 'buff',
+        buff: 'impact',
+        minChainLength: 4,
+        title: 'Impatto',
+        badge: '+2 Mosse',
+        desc: 'La prossima catena da 4+ nodi esplode in un 3×3 sull’ultimo nodo.',
         moves: 2,
         accent: '#facc15',
       },
       {
-        id: 'resonance',
-        kind: 'perk',
-        perk: 'resonance',
-        maxStacks: 2,
-        thresholdReduction: 3,
-        title: 'Risonanza',
-        badge: '+2 Mosse',
-        desc: 'Riduce di -3 la soglia della barra ricarica fino a fine partita.',
-        moves: 2,
-        accent: '#a78bfa',
+        id: 'reserve',
+        kind: 'moves',
+        title: 'Riserva',
+        badge: '+4 Mosse',
+        desc: 'Ricarica sicura di mosse extra per salvare o allungare la run.',
+        moves: 4,
+        accent: '#34d399',
       },
     ],
   },
@@ -170,6 +205,7 @@ export const LINK_CONFIG = {
     selectPulseDurationMs: 150,
     specialSpawnDurationMs: 340, // animazione comparsa di un nuovo nodo speciale
     beamRayDurationMs: 280, // durata scia laser allo sparo del Beam
+    sparkArcDurationMs: 290, // durata scariche elettriche allo sparo di Arco
     shuffleDurationMs: 280,
     landingTickEnabled: true, // micro-thock filtrato quando i nodi toccano terra
   },
@@ -177,7 +213,7 @@ export const LINK_CONFIG = {
   // Juice visivo specifico LinkClear
   juice: {
     shakeMinChain: 5, // screen shake su catene lunghe (>= 5), Loop o esplosioni speciali
-    hitstopMinChain: 6, // micro-hitstop visivo su super-catene, Loop o Nova/Beam
+    hitstopMinChain: 6, // micro-hitstop visivo su super-catene, Loop o Nova/Beam/Arco
     boardFill: 'rgba(15, 20, 34, 0.56)',
     boardStroke: 'rgba(255, 255, 255, 0.08)',
     cellDot: 'rgba(255, 255, 255, 0.07)',
@@ -187,6 +223,10 @@ export const LINK_CONFIG = {
     beamColor: '#38bdf8',
     beamCore: '#e0f2fe',
     prismColor: '#e879f9',
+    sparkColor: '#a3e635',
+    sparkCore: '#ecfccb',
+    surgeColor: '#fb7185',
+    impactColor: '#facc15',
   },
 
   // Palette forme + colori abbinati (6 tipi ben distinti anche per daltonici)
@@ -205,7 +245,7 @@ export const LINK_CONFIG = {
       hasGameOver: true,
       noRefill: false,
       grid: {
-        bottomRatio: 0.85, // riserva spazio pulito sotto la griglia per il dock carte non-bloccante
+        bottomRatio: 0.78, // riserva spazio pulito sotto la griglia per il dock carte non-bloccante
       },
     },
     linkClear: {
