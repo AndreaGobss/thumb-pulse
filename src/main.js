@@ -56,8 +56,8 @@ function bootstrap() {
       audio,
       effects,
       initialModeId: 'linkFlow',
-      onCardOffer(cards) {
-        ui?.showCardChoices(cards);
+      onCardOffer(cards, meta) {
+        ui?.showCardChoices(cards, meta);
       },
     }),
   };

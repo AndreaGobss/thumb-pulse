@@ -1,3 +1,5 @@
+//
+// `link-lab.html` monta direttamente i moduli reali di `src/games/link-clear/` e `src/core/` per tuning 1:1 senza duplicare logica.
 <!DOCTYPE html>
 <html lang="it">
 <head>
@@ -103,58 +105,176 @@
       font-size: 0.9rem;
     }
 
-    .card-offer-banner {
+    .lab-card-dock {
       position: absolute;
-      inset: 0;
+      left: 0;
+      right: 0;
+      bottom: 12px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: center;
-      gap: 12px;
-      padding: 18px;
-      background: rgba(8, 11, 19, 0.82);
-      backdrop-filter: blur(8px);
+      gap: 7px;
+      padding: 0 14px;
+      pointer-events: none;
+      z-index: 3;
     }
 
-    .card-offer-banner[hidden] {
+    .lab-card-dock[hidden] {
       display: none;
     }
 
-    .card-offer-banner h3 {
-      font-size: 1.15rem;
-      font-weight: 800;
-    }
-
-    .lab-card-list {
-      width: 100%;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .lab-card-btn {
-      width: 100%;
-      padding: 12px 14px;
+    .lab-card-tooltip {
+      --card-accent: var(--accent-2);
+      pointer-events: none;
+      width: min(296px, calc(100% - 12px));
+      padding: 10px 12px;
       border-radius: 14px;
-      border: 1.5px solid rgba(255, 255, 255, 0.16);
-      background: rgba(15, 20, 34, 0.94);
-      color: var(--text);
-      text-align: left;
-      cursor: pointer;
+      border: 1.5px solid color-mix(in srgb, var(--card-accent) 52%, rgba(255, 255, 255, 0.14));
+      background: rgba(12, 17, 30, 0.96);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.54);
       display: flex;
       flex-direction: column;
       gap: 4px;
     }
 
-    .lab-card-btn strong {
-      display: flex;
-      justify-content: space-between;
-      font-size: 0.95rem;
+    .lab-card-tooltip[hidden] {
+      display: none;
     }
 
-    .lab-card-btn span {
-      font-size: 0.78rem;
+    .lab-card-tooltip-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.9rem;
+      font-weight: 800;
+    }
+
+    .lab-card-tooltip-badge {
+      font-size: 0.7rem;
+      padding: 2px 7px;
+      border-radius: 999px;
+      color: var(--card-accent);
+      background: color-mix(in srgb, var(--card-accent) 18%, rgba(15, 20, 34, 0.9));
+      border: 1px solid color-mix(in srgb, var(--card-accent) 44%, transparent);
+    }
+
+    .lab-card-tooltip-desc {
+      font-size: 0.76rem;
+      line-height: 1.35;
       color: var(--muted);
+    }
+
+    .lab-card-prompt {
+      pointer-events: none;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #fecdd3;
+      background: rgba(136, 19, 55, 0.88);
+      border: 1px solid rgba(251, 113, 133, 0.65);
+    }
+
+    .lab-card-prompt[hidden] {
+      display: none;
+    }
+
+    .lab-card-list {
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
+
+    .lab-card-list.is-refreshed {
+      animation: lab-dock-refresh 0.26s ease-out;
+    }
+
+    @keyframes lab-dock-refresh {
+      0% {
+        opacity: 0.55;
+        transform: translateY(5px) scale(0.92);
+      }
+      100% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .lab-card-dock.is-nudged .lab-card-list {
+      animation: lab-dock-nudge 0.24s ease-out;
+    }
+
+    @keyframes lab-dock-nudge {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-5px); }
+      75% { transform: translateX(5px); }
+    }
+
+    .lab-card-btn {
+      --card-accent: var(--accent-2);
+      pointer-events: auto;
+      position: relative;
+      width: 64px;
+      height: 54px;
+      border-radius: 16px;
+      border: 1.5px solid color-mix(in srgb, var(--card-accent) 52%, rgba(255, 255, 255, 0.14));
+      background: linear-gradient(
+        145deg,
+        color-mix(in srgb, var(--card-accent) 22%, rgba(15, 20, 34, 0.96)),
+        rgba(13, 18, 32, 0.96)
+      );
+      color: var(--card-accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.4);
+      transition: transform 0.11s ease, border-color 0.15s ease;
+    }
+
+    .lab-card-btn.is-pressing {
+      transform: scale(0.93);
+      border-color: var(--card-accent);
+    }
+
+    .lab-card-btn.is-inspecting {
+      transform: scale(1.06);
+      border-color: var(--card-accent);
+    }
+
+    .lab-card-dock.is-urgent .lab-card-btn {
+      border-color: color-mix(in srgb, var(--card-accent) 78%, #ffffff);
+      box-shadow:
+        0 0 0 2px color-mix(in srgb, var(--card-accent) 34%, transparent),
+        0 8px 20px rgba(0, 0, 0, 0.46);
+    }
+
+    .lab-card-moves {
+      position: absolute;
+      top: -6px;
+      right: -6px;
+      min-width: 24px;
+      height: 19px;
+      padding: 0 5px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.68rem;
+      font-weight: 800;
+      color: #0b0e17;
+      background: var(--card-accent);
+      border: 2px solid #0b0e17;
+      pointer-events: none;
     }
 
     .stage-actions {
@@ -384,10 +504,17 @@
   <section class="stage-column">
     <div class="phone-frame">
       <canvas id="lab-canvas"></canvas>
-      <div id="lab-cards" class="card-offer-banner" hidden>
-        <h3>Ricarica Flow · Scegli una carta</h3>
+      <aside id="lab-card-dock" class="lab-card-dock" aria-label="Carte tattiche disponibili" hidden>
+        <div id="lab-card-tooltip" class="lab-card-tooltip" role="tooltip" hidden>
+          <div class="lab-card-tooltip-top">
+            <span id="lab-card-tooltip-title"></span>
+            <span id="lab-card-tooltip-badge" class="lab-card-tooltip-badge"></span>
+          </div>
+          <p id="lab-card-tooltip-desc" class="lab-card-tooltip-desc"></p>
+        </div>
+        <div id="lab-card-prompt" class="lab-card-prompt" hidden>0 mosse · scegli una carta</div>
         <div id="lab-card-list" class="lab-card-list"></div>
-      </div>
+      </aside>
       <div id="lab-gameover" class="gameover-banner" hidden>
         <h2>Mosse Esaurite</h2>
         <p id="lab-gameover-summary">Score: 0</p>
@@ -623,7 +750,12 @@
     const canvas = document.getElementById('lab-canvas');
     const gameoverBanner = document.getElementById('lab-gameover');
     const gameoverSummary = document.getElementById('lab-gameover-summary');
-    const cardsBanner = document.getElementById('lab-cards');
+    const cardDockEl = document.getElementById('lab-card-dock');
+    const cardTooltipEl = document.getElementById('lab-card-tooltip');
+    const cardTooltipTitleEl = document.getElementById('lab-card-tooltip-title');
+    const cardTooltipBadgeEl = document.getElementById('lab-card-tooltip-badge');
+    const cardTooltipDescEl = document.getElementById('lab-card-tooltip-desc');
+    const cardPromptEl = document.getElementById('lab-card-prompt');
     const cardListEl = document.getElementById('lab-card-list');
 
     const effects = createEffects();
@@ -631,29 +763,159 @@
     const stage = createStage(canvas, { effects, hud });
     const audio = createAudio({ audioEnabled: true, masterVolume: 0.85 });
 
-    const linkEngine = createLinkClearEngine({
-      audio,
-      effects,
-      initialModeId: 'linkFlow',
-      onCardOffer(cards) {
+    const LAB_LONG_PRESS_MS = 260;
+    const LAB_MOVE_TOLERANCE_PX = 18;
+    let labActivePress = null;
+    let labRenderedSig = '';
+
+    function getLabCardIconSvg(card) {
+      if (card.special === 'nova') {
+        return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.2 2.2M16.9 16.9l2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2"/></svg>';
+      }
+      if (card.special === 'prism') {
+        return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><polygon points="12 7 16 12 12 17 8 12" fill="currentColor" fill-opacity="0.35"/></svg>';
+      }
+      if (card.special === 'beam') {
+        return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><polyline points="16 7 21 12 16 17"/><polyline points="8 7 3 12 8 17"/></svg>';
+      }
+      if (card.perk === 'overclock') {
+        return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+      }
+      if (card.perk === 'resonance') {
+        return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="10" stroke-opacity="0.5"/></svg>';
+      }
+      return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>';
+    }
+
+    function cancelLabPress() {
+      if (labActivePress) {
+        clearTimeout(labActivePress.timerId);
+        labActivePress.btn.classList.remove('is-pressing', 'is-inspecting');
+        labActivePress = null;
+      }
+      cardTooltipEl.hidden = true;
+    }
+
+    cardDockEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    function renderLabCardDock(cards, meta) {
+      const hasCards = Array.isArray(cards) && cards.length > 0;
+      const isUrgent = Boolean(hasCards && meta?.urgent);
+      const isReplaced = Boolean(hasCards && meta?.replaced);
+
+      cardDockEl.classList.toggle('is-urgent', isUrgent);
+      cardPromptEl.hidden = !isUrgent;
+
+      if (!hasCards) {
+        cancelLabPress();
+        labRenderedSig = '';
         cardListEl.innerHTML = '';
-        if (!cards || cards.length === 0) {
-          cardsBanner.hidden = true;
-          return;
-        }
+        cardDockEl.hidden = true;
+        return;
+      }
+
+      const nextSig = cards.map((c) => c.id).join('|');
+      if (isReplaced || nextSig !== labRenderedSig) {
+        cancelLabPress();
+        labRenderedSig = nextSig;
+        cardListEl.innerHTML = '';
+
         for (const card of cards) {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'lab-card-btn';
-          btn.style.borderColor = card.accent || '#38bdf8';
-          btn.innerHTML = `<strong><span>${card.title}</span><span style="color:${card.accent}">${card.badge}</span></strong><span>${card.desc}</span>`;
-          btn.addEventListener('click', () => {
-            audio.unlock();
-            linkEngine.chooseCard(card.id);
+          btn.style.setProperty('--card-accent', card.accent || '#38bdf8');
+          const movesText = typeof card.moves === 'number' && card.moves > 0 ? `+${card.moves}` : '';
+          btn.innerHTML = `${getLabCardIconSvg(card)}<span class="lab-card-moves">${movesText}</span>`;
+
+          btn.addEventListener('contextmenu', (e) => e.preventDefault());
+          btn.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            e.preventDefault();
+            cancelLabPress();
+            try { btn.setPointerCapture?.(e.pointerId); } catch (_err) {}
+            btn.classList.add('is-pressing');
+            const press = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              card,
+              btn,
+              longPressTriggered: false,
+              movedAway: false,
+              timerId: null,
+            };
+            press.timerId = setTimeout(() => {
+              if (labActivePress !== press || press.movedAway) return;
+              press.longPressTriggered = true;
+              press.btn.classList.add('is-inspecting');
+              cardTooltipEl.style.setProperty('--card-accent', card.accent || '#38bdf8');
+              cardTooltipTitleEl.textContent = card.title;
+              cardTooltipBadgeEl.textContent = card.badge || movesText;
+              cardTooltipDescEl.textContent = card.desc;
+              cardTooltipEl.hidden = false;
+            }, LAB_LONG_PRESS_MS);
+            labActivePress = press;
           });
+
+          btn.addEventListener('pointermove', (e) => {
+            if (!labActivePress || labActivePress.pointerId !== e.pointerId) return;
+            if (labActivePress.longPressTriggered || labActivePress.movedAway) return;
+            if (Math.hypot(e.clientX - labActivePress.startX, e.clientY - labActivePress.startY) > LAB_MOVE_TOLERANCE_PX) {
+              labActivePress.movedAway = true;
+              clearTimeout(labActivePress.timerId);
+              labActivePress.btn.classList.remove('is-pressing');
+            }
+          });
+
+          btn.addEventListener('pointerup', (e) => {
+            if (!labActivePress || labActivePress.pointerId !== e.pointerId) return;
+            const press = labActivePress;
+            try { if (btn.hasPointerCapture?.(e.pointerId)) btn.releasePointerCapture(e.pointerId); } catch (_err) {}
+            cancelLabPress();
+            if (!press.longPressTriggered && !press.movedAway) {
+              audio.unlock();
+              linkEngine.chooseCard(press.card.id);
+            }
+          });
+
+          const abort = (e) => {
+            if (labActivePress?.pointerId === e.pointerId) cancelLabPress();
+          };
+          btn.addEventListener('pointercancel', abort);
+          btn.addEventListener('lostpointercapture', abort);
+          btn.addEventListener('click', (e) => {
+            if (e.detail === 0) {
+              audio.unlock();
+              linkEngine.chooseCard(card.id);
+            }
+          });
+
           cardListEl.appendChild(btn);
         }
-        cardsBanner.hidden = false;
+
+        if (isReplaced) {
+          cardListEl.classList.remove('is-refreshed');
+          void cardListEl.offsetWidth;
+          cardListEl.classList.add('is-refreshed');
+        }
+      }
+
+      if (meta?.nudge) {
+        cardDockEl.classList.remove('is-nudged');
+        void cardDockEl.offsetWidth;
+        cardDockEl.classList.add('is-nudged');
+      }
+
+      cardDockEl.hidden = false;
+    }
+
+    const linkEngine = createLinkClearEngine({
+      audio,
+      effects,
+      initialModeId: 'linkFlow',
+      onCardOffer(cards, meta) {
+        renderLabCardDock(cards, meta);
       },
     });
 

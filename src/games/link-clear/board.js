@@ -470,6 +470,18 @@ export function createLinkBoard(initialConfig) {
     };
   }
 
+  function hasMovingNodes() {
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const node = grid[r][c];
+        if (node && (node.falling || node.sliding)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function hasActiveAnimations(now) {
     const bounceDur = cfg.animation.landingBounceDurationMs ?? 145;
     const selectDur = cfg.animation.selectPulseDurationMs ?? 150;
@@ -517,6 +529,7 @@ export function createLinkBoard(initialConfig) {
     removeAndCompact,
     shufflePreservingCounts,
     updatePhysics,
+    hasMovingNodes,
     hasActiveAnimations,
   };
 }

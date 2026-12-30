@@ -450,10 +450,26 @@ export function createLinkClearEngine({
     }
   }
 
+  function isOutOfMovesLock() {
+    return !cfg.noRefill && state.movesLeft <= 0;
+  }
+
   // ---------- Gestione Input Ibrido (Tap-Tap + Drag + Multi-Touch) ----------
 
   function handlePointerDown(pointer, eventTime, metrics) {
-    if (pendingCascade || modes.isTransitionPending() || state.pendingCardChoices !== null) {
+    if (pendingCascade || modes.isTransitionPending()) {
+      return;
+    }
+    if (isOutOfMovesLock()) {
+      state.armedNodeId = null;
+      if (cards.hasPendingOffer()) {
+        audio.playUiTick?.(false);
+        cards.notifyCardOffer(state.pendingCardChoices, {
+          replaced: false,
+          urgent: true,
+          nudge: true,
+        });
+      }
       return;
     }
 
@@ -518,11 +534,7 @@ export function createLinkClearEngine({
   }
 
   function handlePointerMove(pointer, eventTime, metrics) {
-    if (
-      dragPointerId !== pointer.pointerId ||
-      state.activeChain.length === 0 ||
-      state.pendingCardChoices !== null
-    ) {
+    if (dragPointerId !== pointer.pointerId || state.activeChain.length === 0) {
       return;
     }
 
@@ -593,7 +605,7 @@ export function createLinkClearEngine({
 
     clearInteraction();
 
-    if (!isPlaying || chain.length === 0 || state.pendingCardChoices !== null) {
+    if (!isPlaying || chain.length === 0) {
       return;
     }
 
@@ -640,8 +652,7 @@ export function createLinkClearEngine({
       awaitingSettleCheck &&
       !pendingCascade &&
       !anyMoving &&
-      !modes.isTransitionPending() &&
-      state.pendingCardChoices === null
+      !modes.isTransitionPending()
     ) {
       awaitingSettleCheck = false;
       modes.evaluateBoardSettle(gameNow);
@@ -732,20 +743,47 @@ export function createLinkClearEngine({
   }
 
   function chooseCard(cardId) {
+    if (!cards.hasPendingOffer()) return false;
     const now = wakeNow();
-    return cards.chooseCard(cardId, now);
+
+    // Annulla pulitamente eventuali drag/arm attivi per evitare conflitti con spawnSpecialNode o shuffle
+    if (dragPointerId !== null || state.activeChain.length > 0 || state.armedNodeId !== null) {
+      clearInteraction();
+      state.armedNodeId = null;
+    }
+
+    // Se cascata o caduta nodi sono in corso, deferisce lo spawn speciale a fine assestamento
+    const deferBoardMutation =
+      pendingCascade !== null || awaitingSettleCheck || board.hasMovingNodes();
+    if (deferBoardMutation) {
+      awaitingSettleCheck = true;
+    }
+
+    const applied = cards.chooseCard(cardId, now, { deferBoardMutation });
+    if (
+      applied &&
+      !deferBoardMutation &&
+      !cfg.noRefill &&
+      cfg.hasGameOver &&
+      state.movesLeft <= 0 &&
+      !cards.hasPendingOffer()
+    ) {
+      modes.evaluateBoardSettle(now);
+    }
+    return applied;
   }
 
   /**
    * Policy di scheduling per `core/session.js`:
    * - `'active'`: piena fluidità nativa (drag, cascate, caduta nodi, effetti o easing HUD);
    * - `'idle-ambient'`: ~24 fps quando la griglia è ferma ma pulsa un nodo speciale o armato;
-   * - `'idle'`: 0 fps (rAF spento) a griglia ferma o con overlay carte aperto; risveglio istantaneo al tocco.
+   * - `'idle'`: 0 fps (rAF spento) a griglia ferma o bloccata a 0 mosse in attesa di carta; risveglio al tocco.
    */
   function getFramePolicy(gameNow = lastGameNow) {
     const isBusy =
       pendingCascade !== null ||
       awaitingSettleCheck ||
+      cards.hasQueuedSpecials() ||
       modes.isTransitionPending() ||
       dragPointerId !== null ||
       state.activeChain.length > 0 ||
@@ -767,7 +805,7 @@ export function createLinkClearEngine({
       return 'active';
     }
 
-    if (state.pendingCardChoices !== null) {
+    if (isOutOfMovesLock() && cards.hasPendingOffer()) {
       return 'idle';
     }
 
@@ -792,7 +830,7 @@ export function createLinkClearEngine({
   }
 
   function forceShuffle(now = null) {
-    if (pendingCascade || modes.isTransitionPending() || state.pendingCardChoices !== null) return;
+    if (pendingCascade || modes.isTransitionPending()) return;
     const eventNow = wakeNow(now);
     clearInteraction();
     state.armedNodeId = null;
@@ -814,11 +852,26 @@ export function createLinkClearEngine({
   }
 
   function debugTriggerCardOffer() {
-    if (cfg.noRefill || pendingCascade || state.pendingCardChoices !== null) return;
-    wakeNow();
+    if (cfg.noRefill || pendingCascade) return;
+    const eventNow = wakeNow();
+    const hadPending = cards.hasPendingOffer();
     const offer = cards.drawCardOffer();
     if (offer.length > 0) {
-      cards.notifyCardOffer(offer);
+      if (hadPending) {
+        audio.playUiTick?.(false);
+        state.statusBanner = {
+          text: 'CARTE AGGIORNATE',
+          color: CONFIG.colors.uiAccent,
+          startedAt: eventNow,
+          durationMs: 1150,
+        };
+      } else {
+        audio.playUiTick?.(true);
+      }
+      cards.notifyCardOffer(offer, {
+        replaced: hadPending,
+        urgent: state.movesLeft <= 0,
+      });
     }
   }
 

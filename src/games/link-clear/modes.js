@@ -80,6 +80,7 @@ export function createLinkModes({
     queuedCardOffer = false;
     pendingNextBoardAt = null;
     queuedClearPrism = false;
+    cards.resetQueuedSpecials();
   }
 
   function resetForStart() {
@@ -273,29 +274,65 @@ export function createLinkModes({
     const cfg = getConfig();
     const host = getHost();
 
-    // Se in questo turno hai completato una barra ricarica, mostra le 2 carte
-    // PRIMA di controllare eventuale Game Over a 0 mosse (la carta scelta ti salva con +2/+4 mosse!)
+    // 1. Applica eventuali nodi speciali scelti dal dock mentre la cascata/caduta era in corso,
+    //    così compaiono sulla griglia ormai ferma e sono conteggiati nel cap della prossima pesca.
+    cards.flushQueuedSpecials(gameNow);
+
+    // 2. Se in questo turno hai completato una barra ricarica, pesca le 2 nuove carte
+    //    (sovrascrivendo eventuali carte precedenti non ancora usate) PRIMA del check Game Over.
+    let offerNotified = false;
     if (queuedCardOffer) {
       queuedCardOffer = false;
+      const hadPending = cards.hasPendingOffer();
       const offer = cards.drawCardOffer();
       if (offer.length > 0) {
-        audio.playUiTick?.(true);
-        cards.notifyCardOffer(offer);
+        if (hadPending) {
+          audio.playUiTick?.(false);
+          if (!state.statusBanner) {
+            state.statusBanner = {
+              text: 'CARTE AGGIORNATE',
+              color: CONFIG.colors.uiAccent,
+              startedAt: gameNow,
+              durationMs: 1150,
+            };
+          }
+        } else {
+          audio.playUiTick?.(true);
+        }
+        cards.notifyCardOffer(offer, {
+          replaced: hadPending,
+          urgent: state.movesLeft <= 0,
+        });
+        offerNotified = true;
+      }
+    }
+
+    // 3. A 0 mosse: se ci sono carte nel dock NESSUN Game Over (griglia bloccata fino alla scelta);
+    //    Game Over solo con 0 mosse E nessuna carta disponibile.
+    if (state.movesLeft <= 0) {
+      if (cards.hasPendingOffer()) {
+        state.armedNodeId = null;
+        if (!offerNotified) {
+          cards.notifyCardOffer(state.pendingCardChoices, {
+            replaced: false,
+            urgent: true,
+          });
+        }
+        return;
+      }
+      if (cfg.hasGameOver) {
+        host.triggerGameOver(gameNow, {
+          score: state.score,
+          maxCombo: state.maxCombo,
+          bestChain: state.bestChain,
+          recharges: state.recharges,
+          movesUsed: state.movesUsed,
+        });
         return;
       }
     }
 
-    if (cfg.hasGameOver && state.movesLeft <= 0) {
-      host.triggerGameOver(gameNow, {
-        score: state.score,
-        maxCombo: state.maxCombo,
-        bestChain: state.bestChain,
-        recharges: state.recharges,
-        movesUsed: state.movesUsed,
-      });
-      return;
-    }
-
+    // 4. Anti-deadlock: la griglia resta giocabile anche con carte pronte nel dock
     if (!board.hasAnyValidPair(cfg.rules.allowDiagonals)) {
       board.shufflePreservingCounts(gameNow);
       state.lastShuffleAt = gameNow;

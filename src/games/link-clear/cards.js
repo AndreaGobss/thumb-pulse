@@ -18,6 +18,21 @@ export function createLinkCards({
   onCardOffer = null,
   onThresholdChanged = null,
 }) {
+  // Coda FIFO di nodi speciali attivati dal dock durante cascate/cadute attive
+  let queuedSpecials = [];
+
+  function resetQueuedSpecials() {
+    queuedSpecials = [];
+  }
+
+  function hasQueuedSpecials() {
+    return queuedSpecials.length > 0;
+  }
+
+  function hasPendingOffer() {
+    return Array.isArray(state.pendingCardChoices) && state.pendingCardChoices.length > 0;
+  }
+
   function getResonanceReduction() {
     const cfg = getConfig();
     const card = cfg.cards.deck.find((c) => c.perk === 'resonance');
@@ -40,9 +55,20 @@ export function createLinkCards({
     return perks;
   }
 
-  function notifyCardOffer(cards) {
-    state.pendingCardChoices = cards;
-    onCardOffer?.(cards ? cards.map((c) => ({ ...c })) : null);
+  function notifyCardOffer(cards, meta = null) {
+    const nextCards = Array.isArray(cards) && cards.length > 0 ? cards : null;
+    state.pendingCardChoices = nextCards;
+    const payloadMeta = nextCards
+      ? {
+          urgent: Boolean(meta?.urgent ?? state.movesLeft <= 0),
+          replaced: Boolean(meta?.replaced),
+          nudge: Boolean(meta?.nudge),
+        }
+      : null;
+    onCardOffer?.(
+      nextCards ? nextCards.map((c) => ({ ...c })) : null,
+      payloadMeta
+    );
   }
 
   function drawCardOffer() {
@@ -129,8 +155,21 @@ export function createLinkCards({
     if (lbl) state.effects.push(lbl);
   }
 
-  function chooseCard(cardId, now) {
-    if (!state.pendingCardChoices) return false;
+  function flushQueuedSpecials(now) {
+    let spawnedCount = 0;
+    while (queuedSpecials.length > 0) {
+      const kind = queuedSpecials.shift();
+      const spawned = board.spawnSpecialNode(kind, now);
+      if (spawned) {
+        applySpecialSpawnVisual(spawned, now);
+        spawnedCount += 1;
+      }
+    }
+    return spawnedCount;
+  }
+
+  function chooseCard(cardId, now, { deferBoardMutation = false } = {}) {
+    if (!hasPendingOffer()) return false;
     const card = state.pendingCardChoices.find((c) => c.id === cardId);
     if (!card) return false;
 
@@ -143,8 +182,13 @@ export function createLinkCards({
     }
 
     if (card.kind === 'special' && card.special) {
-      const spawned = board.spawnSpecialNode(card.special, now);
-      applySpecialSpawnVisual(spawned, now);
+      if (deferBoardMutation) {
+        // Evita di trasformare nodi mentre cascata/refill stanno modificando la griglia
+        queuedSpecials.push(card.special);
+      } else {
+        const spawned = board.spawnSpecialNode(card.special, now);
+        applySpecialSpawnVisual(spawned, now);
+      }
     } else if (card.kind === 'perk') {
       if (card.perk === 'overclock') {
         state.overclockStacks += 1;
@@ -171,14 +215,14 @@ export function createLinkCards({
     }
 
     audio.playComboMilestone?.({
-      index: Math.min(3, state.recharges - 1),
+      index: Math.min(3, Math.max(0, state.recharges - 1)),
       modeId: 'arcade',
     });
     host.vibrate(CONFIG.haptics.doubleHitDurationMs);
 
     notifyCardOffer(null);
 
-    if (!board.hasAnyValidPair(cfg.rules.allowDiagonals)) {
+    if (!deferBoardMutation && !board.hasAnyValidPair(cfg.rules.allowDiagonals)) {
       board.shufflePreservingCounts(now);
       state.lastShuffleAt = now;
       telemetry.shufflesCount += 1;
@@ -188,6 +232,10 @@ export function createLinkCards({
   }
 
   return {
+    resetQueuedSpecials,
+    hasQueuedSpecials,
+    hasPendingOffer,
+    flushQueuedSpecials,
     getResonanceReduction,
     getOverclockBonus,
     getHudPerkTokens,

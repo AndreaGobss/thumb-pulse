@@ -204,6 +204,9 @@ export const LINK_CONFIG = {
     linkFlow: {
       hasGameOver: true,
       noRefill: false,
+      grid: {
+        bottomRatio: 0.85, // riserva spazio pulito sotto la griglia per il dock carte non-bloccante
+      },
     },
     linkClear: {
       hasGameOver: true,
