@@ -204,6 +204,7 @@ export function createLinkClearEngine({
       specialResult,
       indirectBlastCount,
       primaryType,
+      usedPrism,
       triggeredSpecials,
     } = expandCommittedChain(chainNodes, isLoop, board, cfg);
 
@@ -305,6 +306,7 @@ export function createLinkClearEngine({
         renderer.cellToNormalized(n.visualX ?? n.col, n.visualY, host.getMetrics())
       ),
       isLoop,
+      usedPrism,
       triggeredSpecials,
       scoreGain,
       chargeGain,
@@ -864,6 +866,7 @@ export function createLinkClearEngine({
         ...state,
         grid: board.getGrid(),
         hud: modes.buildHudDescriptor(),
+        canEarnClearPrism: modes.canEarnClearPrism(),
       };
     },
     getSummaryState() {

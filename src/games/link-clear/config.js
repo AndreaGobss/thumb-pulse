@@ -126,14 +126,22 @@ export const LINK_CONFIG = {
   },
 
   // Regole della modalità Clear (svuota griglia senza refill, con compattazione colonne)
+  // 6 colori fin da Board 1 + Prism tattico (su Loop / catena 6+ o carry-over Perfect Clear):
+  // tarato con simulazione Monte Carlo su percorsi semplici (OPT 3: progressione senza muri)
   clear: {
-    startColorCount: 5, // Board 1-2 con 5 colori/forme
-    unlock6thAtBoard: 3, // dalla Board 3 entra il 6° colore/forma
-    maxRemainingByBoard: [6, 5, 6, 5, 4],
+    startColorCount: 6, // 6 colori/forme fin da Board 1 (niente gradino a Board 3)
+    unlock6thAtBoard: 0, // già a 6 colori da subito (0 = off)
+    maxRemainingByBoard: [8, 7, 6, 5, 4, 3, 2],
     perfectClearBonus: 1500,
     nearClearBonus: 500,
     boardClearBaseBonus: 250,
     boardTransitionDelayMs: 950,
+    // Ricompensa tattica Prism anti-RNG (solo Clear)
+    prismOnLoop: true, // chiudere un Loop (6+ nodi) genera 1 Prism sulla griglia
+    prismMinChainLength: 6, // oppure una catena manuale >= 6 nodi genera 1 Prism
+    maxPrismOnBoard: 2, // fino a 2 Prism attivi (consente di conservare il 1° per il finale)
+    maxEarnedPrismsPerBoard: 2, // max 2 Prism guadagnati in-board per livello
+    carryOverPrismOnPerfect: true, // Perfect Clear (0 rimasti) fa iniziare la board successiva con 1 Prism
   },
 
   // Punteggio
@@ -204,9 +212,9 @@ export const LINK_CONFIG = {
         enabled: false,
       },
       rules: {
-        // In Clear il Loop dà bonus punteggio ma non spazza via un intero colore gratis
+        // In Clear il Loop dà bonus punteggio + Prism tattico, ma non spazza via un intero colore gratis
         loopMode: 'score-bonus',
-        colorCount: 5,
+        colorCount: 6,
         maxColorCount: 6,
         unlockExtraColorAtTier: 0,
       },

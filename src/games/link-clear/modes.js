@@ -20,6 +20,9 @@ export function createLinkModes({
 }) {
   let queuedCardOffer = false;
   let pendingNextBoardAt = null;
+  let clearPrismsEarnedThisBoard = 0;
+  let queuedClearPrism = false;
+  let carryOverClearPrism = false;
 
   function getRechargeThresholdForTier(tierIndex) {
     const cfg = getConfig();
@@ -35,9 +38,17 @@ export function createLinkModes({
 
   function getClearMaxRemaining(boardLevel) {
     const cfg = getConfig();
-    const list = cfg.clear.maxRemainingByBoard || [6, 5, 6, 5, 4];
+    const list = cfg.clear.maxRemainingByBoard || [8, 7, 6, 5, 4, 3, 2];
     const idx = Math.min(list.length - 1, Math.max(0, boardLevel - 1));
     return Math.max(0, list[idx]);
+  }
+
+  function canEarnClearPrism() {
+    const cfg = getConfig();
+    if (!cfg.noRefill) return false;
+    const maxPerBoard = cfg.clear.maxEarnedPrismsPerBoard ?? 2;
+    const maxOnBoard = cfg.clear.maxPrismOnBoard ?? 2;
+    return clearPrismsEarnedThisBoard < maxPerBoard && board.countSpecial('prism') < maxOnBoard;
   }
 
   function computeActiveColorCount() {
@@ -68,6 +79,7 @@ export function createLinkModes({
   function resetTransient() {
     queuedCardOffer = false;
     pendingNextBoardAt = null;
+    queuedClearPrism = false;
   }
 
   function resetForStart() {
@@ -83,11 +95,24 @@ export function createLinkModes({
     state.perfectClears = 0;
     state.maxRemainingToPass = getClearMaxRemaining(1);
     state.activeColorCount = computeActiveColorCount();
+    clearPrismsEarnedThisBoard = 0;
+    carryOverClearPrism = false;
     resetTransient();
   }
 
   function applyCascadeModeRewards(cascade, now) {
     const cfg = getConfig();
+
+    // Modalità Clear: un Loop o una catena lunga (>= 6) senza Prism genera 1 Prism tattico sulla griglia
+    if (cfg.noRefill) {
+      const minLen = cfg.clear.prismMinChainLength ?? 6;
+      const qualifiesLoop = Boolean(cfg.clear.prismOnLoop) && cascade.isLoop && !cascade.usedPrism;
+      const qualifiesChain = minLen > 0 && cascade.rawChainLen >= minLen && !cascade.usedPrism;
+      if ((qualifiesLoop || qualifiesChain) && canEarnClearPrism()) {
+        queuedClearPrism = true;
+      }
+      return;
+    }
 
     // Bonus istantaneo +1 mossa per mega-catena costruita a mano (>= 10 nodi)
     if (cascade.monsterBonusMove > 0) {
@@ -166,6 +191,21 @@ export function createLinkModes({
     const host = getHost();
     const remaining = board.countRemaining();
     state.remainingNodes = remaining;
+
+    // Genera l'eventuale Prism guadagnato su Loop/catena 7+ PRIMA di verificare se restano mosse valide
+    // (solo se restano >= 2 nodi, così non interferisce con un Perfect Clear e ha almeno un vicino utile)
+    if (queuedClearPrism) {
+      queuedClearPrism = false;
+      if (remaining >= 2 && canEarnClearPrism()) {
+        const spawned = board.spawnSpecialNode('prism', gameNow);
+        if (spawned) {
+          clearPrismsEarnedThisBoard += 1;
+          cards.applySpecialSpawnVisual(spawned, gameNow);
+          audio.playUiTick?.(true);
+        }
+      }
+    }
+
     const hasMoves = remaining > 0 && board.hasAnyValidPair(cfg.rules.allowDiagonals);
     if (hasMoves) {
       return;
@@ -182,11 +222,17 @@ export function createLinkModes({
           : cfg.clear.boardClearBaseBonus;
 
       state.score += bonus;
-      if (isPerfect) state.perfectClears += 1;
+      if (isPerfect) {
+        state.perfectClears += 1;
+        if (cfg.clear.carryOverPrismOnPerfect) {
+          carryOverClearPrism = true;
+        }
+      }
       telemetry.boardsCleared += 1;
 
+      const prismSuffix = isPerfect && carryOverClearPrism ? ' · +PRISM' : '';
       const bannerText = isPerfect
-        ? `PERFECT CLEAR! +${bonus}`
+        ? `PERFECT CLEAR! +${bonus}${prismSuffix}`
         : `BOARD ${state.boardLevel} SUPERATA! +${bonus}`;
       state.statusBanner = {
         text: bannerText,
@@ -267,9 +313,11 @@ export function createLinkModes({
     }
   }
 
-  function advanceToNextClearBoard() {
+  function advanceToNextClearBoard(gameNow = 0) {
     const cfg = getConfig();
     pendingNextBoardAt = null;
+    queuedClearPrism = false;
+    clearPrismsEarnedThisBoard = 0;
     state.boardLevel += 1;
     state.activeColorCount = computeActiveColorCount();
     state.maxRemainingToPass = getClearMaxRemaining(state.boardLevel);
@@ -277,6 +325,19 @@ export function createLinkModes({
     onClearInteraction?.();
     board.reset(cfg, state.activeColorCount);
     syncBoardCounts();
+
+    if (carryOverClearPrism) {
+      carryOverClearPrism = false;
+      const spawned = board.spawnSpecialNode('prism', gameNow);
+      if (spawned) {
+        state.statusBanner = {
+          text: 'PRISM BONUS SULLA GRIGLIA!',
+          color: cfg.juice.prismColor,
+          startedAt: gameNow,
+          durationMs: 1400,
+        };
+      }
+    }
   }
 
   function isTransitionPending() {
@@ -285,7 +346,7 @@ export function createLinkModes({
 
   function stepTransition(gameNow) {
     if (pendingNextBoardAt !== null && gameNow >= pendingNextBoardAt) {
-      advanceToNextClearBoard();
+      advanceToNextClearBoard(gameNow);
     }
   }
 
@@ -341,6 +402,7 @@ export function createLinkModes({
     getRechargeThresholdForTier,
     syncRechargeThreshold,
     getClearMaxRemaining,
+    canEarnClearPrism,
     computeActiveColorCount,
     syncBoardCounts,
     resetTransient,

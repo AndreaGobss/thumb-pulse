@@ -873,11 +873,15 @@ export function createLinkRenderer(getConfig) {
           cfg.rules.loopMode === 'clear-color'
             ? Math.max(state.loopPreviewCount || chain.length, totalEstimate)
             : totalEstimate;
+        const clearPrismTag =
+          cfg.noRefill && cfg.clear.prismOnLoop && !hasPrism && state.canEarnClearPrism
+            ? ' · +PRISM!'
+            : '';
         text =
           cfg.rules.loopMode === 'clear-color'
             ? `LOOP · ×${count} ${spec.name.toUpperCase()}`
-            : `LOOP BONUS · ×${count}`;
-        accent = cfg.juice.loopGlow;
+            : `LOOP BONUS · ×${count}${clearPrismTag}`;
+        accent = clearPrismTag ? cfg.juice.prismColor : cfg.juice.loopGlow;
       } else if (hasNova || hasBeam) {
         const tag = hasNova && hasBeam ? 'NOVA + BEAM' : hasNova ? 'NOVA 3×3' : 'BEAM';
         text = `${tag} · ×${totalEstimate}`;
@@ -890,8 +894,20 @@ export function createLinkRenderer(getConfig) {
           !cfg.noRefill && chain.length >= (cfg.moves.monsterChainBonusMovesAt || 10)
             ? ' · +1 MOSSA!'
             : '';
-        text = `CATENA ×${chain.length}${monsterTag}`;
-        accent = monsterTag ? CONFIG.colors.uiSuccess : spec.stroke;
+        const clearPrismMin = cfg.clear.prismMinChainLength ?? 6;
+        const clearPrismTag =
+          cfg.noRefill &&
+          clearPrismMin > 0 &&
+          chain.length >= clearPrismMin &&
+          state.canEarnClearPrism
+            ? ' · +PRISM!'
+            : '';
+        text = `CATENA ×${chain.length}${monsterTag || clearPrismTag}`;
+        accent = monsterTag
+          ? CONFIG.colors.uiSuccess
+          : clearPrismTag
+            ? cfg.juice.prismColor
+            : spec.stroke;
       }
     } else if (showBanner) {
       text = banner.text;

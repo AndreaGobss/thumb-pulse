@@ -754,6 +754,9 @@
         cards: {
           enabled: controls.mode.value === 'linkFlow' && Boolean(controls.cardsEnabled.checked),
         },
+        clear: {
+          startColorCount: Number(controls.colorCount.value),
+        },
         animation: {
           gravityCellsPerSec2: Number(controls.gravity.value),
           landingSquashX: squashX,
@@ -835,8 +838,11 @@
     for (const [key, inputEl] of Object.entries(controls)) {
       const handler = () => {
         if (key === 'mode') {
-          controls.loopMode.value =
-            controls.mode.value === 'linkClear' ? 'score-bonus' : LINK_CONFIG.rules.loopMode;
+          const isClear = controls.mode.value === 'linkClear';
+          controls.loopMode.value = isClear ? 'score-bonus' : LINK_CONFIG.rules.loopMode;
+          controls.colorCount.value = String(
+            isClear ? LINK_CONFIG.clear.startColorCount : LINK_CONFIG.rules.colorCount
+          );
         }
         applyControls({ resetBoard: resetKeys.has(key) });
       };
