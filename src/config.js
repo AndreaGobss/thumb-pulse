@@ -194,8 +194,8 @@ export const MODES = {
       minLoss: 0,
     },
     timing: {
-      approachTimeMs: 560, // partenza più tesa rispetto ad Arcade (640 ms)
-      spawnIntervalMs: 640, // cadenza iniziale sostenuta (760 ms in Arcade)
+      approachTimeMs: 520, // partenza più tesa rispetto ad Arcade (640 ms)
+      spawnIntervalMs: 620, // cadenza iniziale sostenuta (760 ms in Arcade)
       initialDelayMs: 550,
       perfectWindowMs: 58,
       goodWindowMs: 155,
@@ -212,7 +212,7 @@ export const MODES = {
     // Toggle configurabili per meccanica: mettere a false per disattivarle con ri-normalizzazione automatica
     mechanics: {
       swipe: true,
-      doubleTap: true,
+      doubleTap: false,
       burstChain: false,
     },
     burst: {
@@ -260,6 +260,8 @@ export const MODES = {
     label: 'Flow',
     subtitle: 'Mosse a ricarica · 8 direzioni',
     hasGameOver: true,
+    // LinkClear non è basato sui riflessi a tempo: il Resume riparte subito senza countdown 3-2-1
+    resumeCountdown: false,
     health: null,
     waves: null,
   },
@@ -270,6 +272,7 @@ export const MODES = {
     label: 'Clear',
     subtitle: 'Svuota la griglia · Nessun refill',
     hasGameOver: true,
+    resumeCountdown: false,
     health: null,
     waves: null,
   },
@@ -288,14 +291,25 @@ export const CONFIG = {
   render: {
     // Limite superiore al DPR per mantenere 60 fps stabili su display ad altissima densità
     maxDpr: 2,
-    showComfortZoneGuide: true,
+    // Guida tratteggiata della comfort zone in Classic: disattivata di default per non sovrapporsi ai puntini di sfondo
+    showComfortZoneGuide: false,
+    // Matrice di micro-puntini discreti sullo sfondo statico del canvas (pre-cachata al resize, zero costo per-frame)
+    backgroundDots: {
+      enabled: true, // toggle rapido: false per disattivare i puntini sullo sfondo in partita
+      spacingPx: 24, // passo della griglia in CSS px
+      radiusPx: 1.1, // raggio del singolo puntino in CSS px
+      maxAlpha: 0.105, // opacità massima nella fascia centrale
+      edgeAlpha: 0.04, // opacità minima verso i bordi/angoli (0 per dissolvenza completa ai margini)
+      fadeInnerRatio: 0.25, // raggio interno (0..1 rispetto alla diagonale) a opacità piena
+      fadeOuterRatio: 1.15, // raggio esterno (oltre 1 copre in modo morbido anche i 4 angoli)
+    },
     hudTopOffsetPx: 18, // margine verticale HUD sotto safe-area-inset-top (CSS px)
     hudHorizontalPaddingPx: 20, // margine laterale di Score e Combo (CSS px)
-    // Barra energia Arcade e badge onda posizionati sotto Score/Combo, ben sopra la comfort zone
-    healthBarOffsetY: 56,
-    healthBarWidthRatio: 0.54,
-    healthBarMaxWidthPx: 220,
-    healthBarHeightPx: 7,
+    // Barra centrale HUD (HP Arcade/Hardcore, carica Flow, progresso Clear) sotto Score/Combo e #pause-btn
+    healthBarOffsetY: 52,
+    healthBarWidthRatio: 0.6,
+    healthBarMaxWidthPx: 252,
+    healthBarHeightPx: 11,
     healthEasePerSecond: 10, // velocità di interpolazione fluida della barra energia
   },
 
@@ -311,10 +325,10 @@ export const CONFIG = {
 
   // Comfort zone ergonomica per i due pollici in portrait (coordinate normalizzate 0..1)
   comfortZone: {
-    top: 0.35, // 35% dall'alto
+    top: 0.34, // 34% dall'alto
     bottom: 0.80, // 80% dall'alto
-    marginX: 0.11, // 11% di margine sinistro e destro (anche limite esterno del pulse milestone)
-    centerGapX: 0.14, // fascia centrale libera per separare pollice SX e pollice DX
+    marginX: 0.14, // 14% di margine sinistro e destro (anche limite esterno del pulse milestone)
+    centerGapX: 0.18, // fascia centrale libera per separare pollice SX e pollice DX
     minDistanceFromPrevNormalized: 0.14, // evita spawn sovrapposti al target precedente sullo stesso lato
     doubleTapMaxVerticalDelta: 0.18, // massima differenza verticale tra i due nodi di un double-tap
   },
@@ -786,13 +800,14 @@ export const CONFIG = {
     hudSecondary: 'rgba(248, 250, 252, 0.62)',
     hudComboAccent: '#facc15',
 
-    // Barra energia e indicatore onda in Arcade
+    // Barra centrale HUD (energia Arcade/Hardcore, carica Flow, progresso Clear) e badge modalità
     healthHigh: '#34d399',
     healthMid: '#facc15',
     healthLow: '#fb7185',
-    healthTrack: 'rgba(255, 255, 255, 0.11)',
+    healthTrack: 'rgba(13, 18, 31, 0.9)',
+    healthTrackBorder: 'rgba(248, 250, 252, 0.16)',
     damageFlashRgb: '251, 113, 133',
-    waveAccent: 'rgba(248, 250, 252, 0.65)',
+    waveAccent: 'rgba(248, 250, 252, 0.78)',
     breatherAccent: '#34d399',
     hardcoreAccent: '#fb7185',
     hardcoreMaxAccent: '#facc15',
@@ -805,15 +820,16 @@ export const CONFIG = {
     milestonePulseHardcoreRgb: '251, 113, 133',
 
     // Token UI condivisi (applicati come CSS custom properties da ui.js)
-    uiSurface: 'rgba(15, 20, 34, 0.84)',
-    uiScrim: 'rgba(8, 11, 19, 0.72)',
+    uiSurface: '#121827',
+    uiScrim: 'rgba(7, 10, 18, 0.74)',
     uiBorder: 'rgba(255, 255, 255, 0.1)',
     uiAccent: '#38bdf8',
     uiAccentSecondary: '#a78bfa',
     uiDanger: '#fb7185',
     uiSuccess: '#34d399',
     uiGold: '#facc15',
-    pauseButtonBg: 'rgba(255, 255, 255, 0.08)',
+    uiLinkFlow: '#2dd4bf',
+    pauseButtonBg: 'rgba(18, 24, 39, 0.9)',
     pauseButtonIcon: 'rgba(248, 250, 252, 0.78)',
   },
 };

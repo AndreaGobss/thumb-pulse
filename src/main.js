@@ -168,6 +168,13 @@ function bootstrap() {
       audio.unlock();
       audio.playUiTick(false);
     },
+    onUiFeedback(accent = false) {
+      audio.unlock();
+      audio.playUiTick(Boolean(accent));
+      if (storage.getSettings().hapticsEnabled && navigator.vibrate) {
+        navigator.vibrate(CONFIG.haptics.burstNodeDurationMs);
+      }
+    },
   });
 
   const input = createInput(canvas, {

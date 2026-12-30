@@ -381,7 +381,9 @@ export function createSession({
       return;
     }
 
-    const countdownMs = Math.max(0, Number(CONFIG.loop.resumeCountdownMs) || 0);
+    const mode = getModeConfig();
+    const useCountdown = mode?.resumeCountdown !== false;
+    const countdownMs = useCountdown ? Math.max(0, Number(CONFIG.loop.resumeCountdownMs) || 0) : 0;
     const steps = Math.max(1, Number(CONFIG.loop.resumeCountdownSteps) || 3);
 
     if (countdownMs <= 0) {

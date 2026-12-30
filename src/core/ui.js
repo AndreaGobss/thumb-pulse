@@ -2,8 +2,8 @@ import { CONFIG, MODES } from '../config.js';
 
 /**
  * Gestione centralizzata degli overlay HTML/CSS sopra al canvas:
- * Menu iniziale (card espandibili per famiglia di gioco), bottone Pausa,
- * micro-countdown al Resume, Pausa/Impostazioni e Game Over.
+ * Menu iniziale (switch Classic/LinkClear + emblema SVG + chip modalità),
+ * bottone Pausa, micro-countdown al Resume, Pausa/Impostazioni, #card-dock e Game Over.
  */
 export function createUI({
   initialSettings,
@@ -17,6 +17,7 @@ export function createUI({
   onChooseCard,
   onSettingsChange,
   onVolumePreview,
+  onUiFeedback,
 }) {
   const el = {
     pauseBtn: document.getElementById('pause-btn'),
@@ -25,16 +26,15 @@ export function createUI({
 
     menuOverlay: document.getElementById('menu-overlay'),
     menuSettingsBtn: document.getElementById('menu-settings-btn'),
-    familyCards: Array.from(document.querySelectorAll('.family-card[data-family]')),
-    familyToggles: Array.from(document.querySelectorAll('[data-family-toggle]')),
-    classicActiveModeBadge: document.getElementById('family-badge-classic'),
-    linkActiveModeBadge: document.getElementById('family-badge-link-clear'),
-    modeButtons: Array.from(document.querySelectorAll('.mode-card[data-mode]')),
-    modeMetaZen: document.getElementById('mode-meta-zen'),
-    modeMetaArcade: document.getElementById('mode-meta-arcade'),
-    modeMetaHardcore: document.getElementById('mode-meta-hardcore'),
-    modeMetaLinkFlow: document.getElementById('mode-meta-linkFlow'),
-    modeMetaLinkClear: document.getElementById('mode-meta-linkClear'),
+    emblemClassic: document.getElementById('emblem-classic'),
+    emblemLink: document.getElementById('emblem-link'),
+    menuModeSubtitle: document.getElementById('menu-mode-subtitle'),
+    menuModeBest: document.getElementById('menu-mode-best'),
+    familySwitch: document.getElementById('family-switch'),
+    familyTabs: Array.from(document.querySelectorAll('[data-family-tab]')),
+    modeGroupClassic: document.getElementById('mode-group-classic'),
+    modeGroupLink: document.getElementById('mode-group-link-clear'),
+    modeButtons: Array.from(document.querySelectorAll('.mode-chip[data-mode]')),
     playBtn: document.getElementById('play-btn'),
 
     pauseOverlay: document.getElementById('pause-overlay'),
@@ -62,6 +62,7 @@ export function createUI({
     cardDockList: document.getElementById('card-dock-list'),
     gameoverModePill: document.getElementById('gameover-mode-pill'),
     gameoverNewBest: document.getElementById('gameover-new-best'),
+    gameoverScoreHero: document.getElementById('gameover-score-hero'),
     gameoverScore: document.getElementById('gameover-score'),
     gameoverStatsGrid: document.getElementById('gameover-stats-grid'),
     gameoverBest: document.getElementById('gameover-best'),
@@ -79,8 +80,11 @@ export function createUI({
   let settings = { ...initialSettings };
   let stats = { ...initialStats };
   let selectedMode = CONFIG.storage.defaultMode;
-  // All'avvio entrambe le famiglie partono chiuse e pulite (nessun ripristino da storage)
-  let expandedFamily = null;
+  // Memorizza l'ultima sotto-modalità scelta in ciascuna famiglia per switch fluidi Classic <-> LinkClear
+  const lastModeByFamily = {
+    classic: MODES[selectedMode]?.game === 'classic' ? selectedMode : 'zen',
+    'link-clear': MODES[selectedMode]?.game === 'link-clear' ? selectedMode : 'linkFlow',
+  };
   let menuSettingsOpen = false;
   let pendingCards = null;
   let cardOfferMeta = { urgent: false, replaced: false, nudge: false };
@@ -90,6 +94,20 @@ export function createUI({
 
   const CARD_LONG_PRESS_MS = 260;
   const CARD_PRESS_MOVE_TOLERANCE_PX = 18;
+
+  function getModeAccent(modeId) {
+    const c = CONFIG.colors;
+    if (modeId === 'zen') return c.uiSuccess;
+    if (modeId === 'arcade') return c.uiAccentSecondary;
+    if (modeId === 'hardcore') return c.uiDanger;
+    if (modeId === 'linkFlow') return c.uiLinkFlow || c.burstTail || '#2dd4bf';
+    if (modeId === 'linkClear') return c.uiGold;
+    return c.uiAccent;
+  }
+
+  function applyModeAccent(modeId) {
+    document.documentElement.style.setProperty('--mode-accent', getModeAccent(modeId));
+  }
 
   function applyThemeTokens() {
     const root = document.documentElement;
@@ -103,16 +121,16 @@ export function createUI({
     root.style.setProperty('--ui-danger', c.uiDanger);
     root.style.setProperty('--ui-success', c.uiSuccess);
     root.style.setProperty('--ui-gold', c.uiGold);
+    root.style.setProperty('--ui-link-flow', c.uiLinkFlow || c.burstTail || '#2dd4bf');
     root.style.setProperty('--pause-bg', c.pauseButtonBg);
     root.style.setProperty('--pause-icon', c.pauseButtonIcon);
+    applyModeAccent(selectedMode);
   }
 
   function hydrateModeCopy() {
     for (const [id, mode] of Object.entries(MODES)) {
       const labelEl = document.querySelector(`[data-mode-label="${id}"]`);
-      const subtitleEl = document.querySelector(`[data-mode-subtitle="${id}"]`);
       if (labelEl) labelEl.textContent = mode.label;
-      if (subtitleEl) subtitleEl.textContent = mode.subtitle;
     }
   }
 
@@ -127,109 +145,79 @@ export function createUI({
     return `${mins}:${String(secs).padStart(2, '0')}`;
   }
 
-  function getActiveFamily() {
-    return MODES[selectedMode]?.game || 'classic';
+  function getActiveFamily(modeId = selectedMode) {
+    return MODES[modeId]?.game || 'classic';
   }
 
-  function renderFamilyAccordion() {
-    const activeFamily = getActiveFamily();
+  function renderMenuStats() {
+    if (!el.menuModeBest) return;
 
-    for (const card of el.familyCards) {
-      const familyId = card.dataset.family;
-      const isExpanded = familyId === expandedFamily;
-      const isActive = familyId === activeFamily;
-      card.classList.toggle('is-expanded', isExpanded);
-      card.classList.toggle('is-active', isActive);
+    let label = '';
+    let value = '';
 
-      const toggleBtn = card.querySelector('[data-family-toggle]');
-      if (toggleBtn) {
-        toggleBtn.setAttribute('aria-expanded', String(isExpanded));
+    if (selectedMode === 'arcade' && stats.arcadeBestScore > 0) {
+      label = 'Best';
+      value = formatNumber(stats.arcadeBestScore);
+    } else if (selectedMode === 'hardcore' && stats.hardcoreBestScore > 0) {
+      label = 'Best';
+      value = formatNumber(stats.hardcoreBestScore);
+    } else if (selectedMode === 'zen' && stats.zenBestCombo > 0) {
+      label = 'Max combo';
+      value = `${stats.zenBestCombo}x`;
+    } else if (selectedMode === 'linkFlow') {
+      const linkFlowStats = stats.modes?.linkFlow;
+      if (linkFlowStats && linkFlowStats.bestScore > 0) {
+        label = 'Best';
+        value = formatNumber(linkFlowStats.bestScore);
       }
-      const body = card.querySelector('.family-body');
-      if (body) {
-        body.hidden = !isExpanded;
+    } else if (selectedMode === 'linkClear') {
+      const linkClearStats = stats.modes?.linkClear;
+      if (linkClearStats && linkClearStats.bestScore > 0) {
+        const boardSuffix = linkClearStats.bestBoard > 1 ? ` · B${linkClearStats.bestBoard}` : '';
+        label = 'Best';
+        value = `${formatNumber(linkClearStats.bestScore)}${boardSuffix}`;
       }
     }
 
-    if (el.classicActiveModeBadge) {
-      const mode = MODES[selectedMode];
-      if (mode && mode.game === 'classic') {
-        el.classicActiveModeBadge.textContent = mode.label;
-        el.classicActiveModeBadge.dataset.mode = mode.id;
-        el.classicActiveModeBadge.hidden = false;
-      } else {
-        el.classicActiveModeBadge.hidden = true;
-      }
-    }
-
-    if (el.linkActiveModeBadge) {
-      const mode = MODES[selectedMode];
-      if (mode && mode.game === 'link-clear') {
-        el.linkActiveModeBadge.textContent = mode.label;
-        el.linkActiveModeBadge.dataset.mode = mode.id;
-        el.linkActiveModeBadge.hidden = false;
-      } else {
-        el.linkActiveModeBadge.hidden = true;
-      }
+    if (label && value) {
+      el.menuModeBest.innerHTML = `${label} <strong>${value}</strong>`;
+      el.menuModeBest.hidden = false;
+    } else {
+      el.menuModeBest.textContent = '';
+      el.menuModeBest.hidden = true;
     }
   }
 
   function renderModeSelection() {
+    const activeFamily = getActiveFamily();
+    lastModeByFamily[activeFamily] = selectedMode;
+
+    if (el.familySwitch) {
+      el.familySwitch.dataset.activeFamily = activeFamily;
+    }
+    for (const tab of el.familyTabs) {
+      const isActive = tab.dataset.familyTab === activeFamily;
+      tab.classList.toggle('is-active', isActive);
+      tab.setAttribute('aria-selected', String(isActive));
+    }
+
+    el.emblemClassic?.classList.toggle('is-active', activeFamily === 'classic');
+    el.emblemLink?.classList.toggle('is-active', activeFamily === 'link-clear');
+
+    if (el.modeGroupClassic) el.modeGroupClassic.hidden = activeFamily !== 'classic';
+    if (el.modeGroupLink) el.modeGroupLink.hidden = activeFamily !== 'link-clear';
+
     for (const btn of el.modeButtons) {
       const isSelected = btn.dataset.mode === selectedMode;
       btn.setAttribute('aria-checked', String(isSelected));
     }
-    renderFamilyAccordion();
-  }
 
-  function renderMenuStats() {
-    if (el.modeMetaArcade) {
-      if (stats.arcadeBestScore > 0) {
-        el.modeMetaArcade.textContent = `Best: ${formatNumber(stats.arcadeBestScore)}`;
-        el.modeMetaArcade.hidden = false;
-      } else {
-        el.modeMetaArcade.hidden = true;
-      }
+    if (el.menuModeSubtitle) {
+      el.menuModeSubtitle.textContent = MODES[selectedMode]?.subtitle || '';
     }
 
-    if (el.modeMetaHardcore) {
-      if (stats.hardcoreBestScore > 0) {
-        el.modeMetaHardcore.textContent = `Best: ${formatNumber(stats.hardcoreBestScore)}`;
-        el.modeMetaHardcore.hidden = false;
-      } else {
-        el.modeMetaHardcore.hidden = true;
-      }
-    }
-
-    if (el.modeMetaZen) {
-      if (stats.zenBestCombo > 0) {
-        el.modeMetaZen.textContent = `Max combo: ${stats.zenBestCombo}x`;
-        el.modeMetaZen.hidden = false;
-      } else {
-        el.modeMetaZen.hidden = true;
-      }
-    }
-
-    const linkFlowStats = stats.modes?.linkFlow;
-    if (el.modeMetaLinkFlow) {
-      if (linkFlowStats && linkFlowStats.bestScore > 0) {
-        el.modeMetaLinkFlow.textContent = `Best: ${formatNumber(linkFlowStats.bestScore)}`;
-        el.modeMetaLinkFlow.hidden = false;
-      } else {
-        el.modeMetaLinkFlow.hidden = true;
-      }
-    }
-
-    const linkClearStats = stats.modes?.linkClear;
-    if (el.modeMetaLinkClear) {
-      if (linkClearStats && linkClearStats.bestScore > 0) {
-        const boardSuffix = linkClearStats.bestBoard > 1 ? ` · B${linkClearStats.bestBoard}` : '';
-        el.modeMetaLinkClear.textContent = `Best: ${formatNumber(linkClearStats.bestScore)}${boardSuffix}`;
-        el.modeMetaLinkClear.hidden = false;
-      } else {
-        el.modeMetaLinkClear.hidden = true;
-      }
-    }
+    applyModeAccent(selectedMode);
+    renderMenuStats();
   }
 
   function renderSettingsControls() {
@@ -240,6 +228,7 @@ export function createUI({
     if (el.settingVolume) {
       el.settingVolume.value = String(volPct);
       el.settingVolume.disabled = !settings.audioEnabled;
+      el.settingVolume.style.setProperty('--vol-pct', `${volPct}%`);
     }
     if (el.settingVolumeValue) {
       el.settingVolumeValue.textContent = `${volPct}%`;
@@ -492,6 +481,8 @@ export function createUI({
     const isGameOver = phase === 'gameover';
     const showCards = isPlaying && Array.isArray(pendingCards) && pendingCards.length > 0;
 
+    applyModeAccent(isMenu ? selectedMode : modeId || selectedMode);
+
     if (el.pauseBtn) {
       el.pauseBtn.hidden = !isPlaying;
     }
@@ -548,53 +539,51 @@ export function createUI({
 
   // ---------- binding eventi ----------
 
-  for (const toggleBtn of el.familyToggles) {
-    toggleBtn.addEventListener('click', () => {
-      if (toggleBtn.disabled) return;
-      const familyId = toggleBtn.dataset.familyToggle;
-      if (!familyId) return;
+  for (const tabBtn of el.familyTabs) {
+    tabBtn.addEventListener('click', () => {
+      const familyId = tabBtn.dataset.familyTab;
+      if (!familyId || getActiveFamily() === familyId) return;
 
-      // Se la famiglia ha modalità registrate e non è quella attiva, attiva la prima (o mantiene l'ultima scelta)
       const familyModes = Object.values(MODES).filter((m) => (m.game || 'classic') === familyId);
       if (familyModes.length === 0) return;
 
-      if (getActiveFamily() !== familyId) {
-        selectedMode = familyModes[0].id;
-        expandedFamily = familyId;
-        renderModeSelection();
-        onSelectMode?.(selectedMode);
-        return;
-      }
-
-      // Toggle espansione/chiusura della card famiglia corrente
-      expandedFamily = expandedFamily === familyId ? null : familyId;
-      renderFamilyAccordion();
+      const preferred = lastModeByFamily[familyId];
+      selectedMode =
+        preferred && MODES[preferred] && (MODES[preferred].game || 'classic') === familyId
+          ? preferred
+          : familyModes[0].id;
+      renderModeSelection();
+      onUiFeedback?.(false);
+      onSelectMode?.(selectedMode);
     });
   }
 
   for (const btn of el.modeButtons) {
     btn.addEventListener('click', () => {
       const nextMode = btn.dataset.mode;
-      if (!nextMode || !MODES[nextMode]) return;
+      if (!nextMode || !MODES[nextMode] || nextMode === selectedMode) return;
       selectedMode = nextMode;
-      expandedFamily = MODES[nextMode].game || 'classic';
       renderModeSelection();
+      onUiFeedback?.(false);
       onSelectMode?.(nextMode);
     });
   }
 
   el.playBtn?.addEventListener('click', () => {
     menuSettingsOpen = false;
+    onUiFeedback?.(true);
     onPlay?.(selectedMode);
   });
 
   el.menuSettingsBtn?.addEventListener('click', () => {
     menuSettingsOpen = true;
+    onUiFeedback?.(false);
     renderOverlays();
   });
 
   el.settingsCloseBtn?.addEventListener('click', () => {
     menuSettingsOpen = false;
+    onUiFeedback?.(false);
     renderOverlays();
   });
 
@@ -634,10 +623,12 @@ export function createUI({
   });
 
   el.settingVolume?.addEventListener('input', () => {
-    const nextVol = Math.max(0, Math.min(1, Number(el.settingVolume.value) / 100));
+    const pct = Math.max(0, Math.min(100, Number(el.settingVolume.value)));
+    const nextVol = pct / 100;
     settings = { ...settings, masterVolume: nextVol };
+    el.settingVolume.style.setProperty('--vol-pct', `${Math.round(pct)}%`);
     if (el.settingVolumeValue) {
-      el.settingVolumeValue.textContent = `${Math.round(nextVol * 100)}%`;
+      el.settingVolumeValue.textContent = `${Math.round(pct)}%`;
     }
     onSettingsChange?.({ masterVolume: nextVol });
   });
@@ -754,6 +745,8 @@ export function createUI({
       }
 
       if (el.gameoverNewBest) el.gameoverNewBest.hidden = !isNewBest;
+      el.gameoverScoreHero?.classList.toggle('is-record', Boolean(isNewBest));
+      applyModeAccent(modeId);
     },
 
     isMenuSettingsOpen() {

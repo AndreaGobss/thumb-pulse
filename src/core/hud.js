@@ -4,6 +4,25 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+function hexToRgba(hex, alpha) {
+  if (typeof hex !== 'string' || !hex.startsWith('#')) {
+    return `rgba(248, 250, 252, ${alpha})`;
+  }
+  const clean = hex.slice(1);
+  const full =
+    clean.length === 3
+      ? clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]
+      : clean;
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) {
+    return `rgba(248, 250, 252, ${alpha})`;
+  }
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 function drawRoundedRect(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -56,6 +75,7 @@ export function createHud() {
     const barH = CONFIG.render.healthBarHeightPx;
     const barX = (width - barW) / 2;
     const barY = topY + CONFIG.render.healthBarOffsetY;
+    const barR = barH / 2;
 
     ctx.save();
 
@@ -69,6 +89,9 @@ export function createHud() {
 
       const ratio = clamp(displayedMeter / meter.max, 0, 1);
       const lowRatio = meter.lowRatio ?? 0.3;
+      const isLowCritical = Boolean(meter.pulseWhenLow && lowRatio > 0 && ratio <= lowRatio);
+      const isNearFull = Boolean(!meter.pulseWhenLow && ratio >= 0.85);
+      const pulseWave = 0.5 + 0.5 * Math.sin((now / 1000) * Math.PI * 5);
 
       let fillColor = meter.color;
       if (!fillColor) {
@@ -80,33 +103,108 @@ export function createHud() {
         }
       }
 
-      // Sfondo barra
-      drawRoundedRect(ctx, barX, barY, barW, barH, barH / 2);
+      // 1. Alone perimetrale leggero (zero shadowBlur: resta a costo trascurabile anche a 120Hz)
+      if (isLowCritical || isNearFull) {
+        const haloAlpha = isLowCritical ? 0.14 + 0.2 * pulseWave : 0.16;
+        drawRoundedRect(ctx, barX - 1.5, barY - 1.5, barW + 3, barH + 3, barR + 1.5);
+        ctx.strokeStyle = hexToRgba(fillColor, haloAlpha);
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
+
+      // 2. Track incassato dark-slate coerente con le superfici matte della UI
+      drawRoundedRect(ctx, barX, barY, barW, barH, barR);
       ctx.fillStyle = CONFIG.colors.healthTrack;
       ctx.fill();
 
-      // Riempimento con eventuale pulsazione critica
-      if (ratio > 0.005) {
-        const fillW = Math.max(barH, barW * ratio);
-        const lowPulse =
-          meter.pulseWhenLow && ratio <= lowRatio
-            ? 0.72 + 0.28 * Math.sin((now / 1000) * Math.PI * 5)
-            : 1;
+      // 3. Interno clippato nel track: ombra superiore, tacche di scala e riempimento neon
+      ctx.save();
+      drawRoundedRect(ctx, barX, barY, barW, barH, barR);
+      ctx.clip();
 
-        drawRoundedRect(ctx, barX, barY, fillW, barH, barH / 2);
-        ctx.globalAlpha = lowPulse;
+      // Sottile scanalatura superiore per dare profondità tattile al track
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.fillRect(barX, barY, barW, 2.2);
+
+      // Riempimento neon incassato con padding interno 1.5px
+      const pad = 1.5;
+      const innerX = barX + pad;
+      const innerY = barY + pad;
+      const innerMaxW = Math.max(2, barW - pad * 2);
+      const innerH = Math.max(3, barH - pad * 2);
+      const innerR = innerH / 2;
+      const fillW = ratio > 0.005 ? Math.max(innerH, innerMaxW * ratio) : 0;
+
+      if (fillW > 0) {
+        const fillAlpha = isLowCritical ? 0.74 + 0.26 * pulseWave : 1;
+
+        ctx.save();
+        drawRoundedRect(ctx, innerX, innerY, fillW, innerH, innerR);
+        ctx.clip();
+
+        ctx.globalAlpha = fillAlpha;
         ctx.fillStyle = fillColor;
-        ctx.fill();
+        ctx.fillRect(innerX, innerY, fillW, innerH);
+
+        // Riflesso superiore pulito (stile sheen minimal-neon)
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+        ctx.fillRect(innerX, innerY, fillW, Math.max(1.5, innerH * 0.38));
+
+        // Punta luminosa sul fronte di riempimento per leggibilità immediata in visione periferica
+        if (ratio > 0.04 && ratio < 0.985) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
+          ctx.fillRect(innerX + fillW - 2.2, innerY, 2.2, innerH);
+        }
+        ctx.restore();
       }
+
+      // Tacche geometriche discrete ai quarti (25% / 50% / 75%)
+      ctx.lineWidth = 1;
+      for (const mark of [0.25, 0.5, 0.75]) {
+        const mx = Math.round(innerX + innerMaxW * mark) + 0.5;
+        const isFilled = fillW > innerMaxW * mark;
+        ctx.strokeStyle = isFilled ? 'rgba(11, 14, 23, 0.28)' : 'rgba(248, 250, 252, 0.11)';
+        ctx.beginPath();
+        ctx.moveTo(mx, innerY);
+        ctx.lineTo(mx, innerY + innerH);
+        ctx.stroke();
+      }
+
+      // Tacca discreta della soglia critica sulle barre HP (Arcade / Hardcore)
+      if (meter.pulseWhenLow && lowRatio > 0.05 && lowRatio < 0.95) {
+        const lx = Math.round(innerX + innerMaxW * lowRatio) + 0.5;
+        ctx.strokeStyle = hexToRgba(CONFIG.colors.healthLow, isLowCritical ? 0.7 : 0.42);
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(lx, barY + 1);
+        ctx.lineTo(lx, barY + barH - 1);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+
+      // 4. Bordo sottile 1.25px (reattivo su stato critico o barra quasi carica)
+      drawRoundedRect(ctx, barX, barY, barW, barH, barR);
+      ctx.lineWidth = 1.25;
+      if (isLowCritical) {
+        ctx.strokeStyle = hexToRgba(fillColor, 0.5 + 0.35 * pulseWave);
+      } else if (isNearFull) {
+        ctx.strokeStyle = hexToRgba(fillColor, 0.52);
+      } else if (ratio > 0.005) {
+        ctx.strokeStyle = hexToRgba(fillColor, 0.3);
+      } else {
+        ctx.strokeStyle = CONFIG.colors.healthTrackBorder || 'rgba(248, 250, 252, 0.16)';
+      }
+      ctx.stroke();
     }
 
     // Badge modalità discreto sopra l'area di gioco
     ctx.globalAlpha = 1;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.font = '700 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
-    const badgeY = hasMeter ? barY + barH + 7 : barY + 2;
+    const badgeY = hasMeter ? barY + barH + 6 : barY + 2;
 
     if (state.hud?.badgeText) {
       ctx.fillStyle = state.hud.badgeColor || CONFIG.colors.waveAccent;

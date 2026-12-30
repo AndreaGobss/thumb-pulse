@@ -400,7 +400,7 @@ export function createLinkModes({
         meter: {
           value: cleared,
           max: Math.max(1, state.totalCells),
-          color: isPassing ? CONFIG.colors.uiSuccess : CONFIG.colors.uiAccent,
+          color: isPassing ? CONFIG.colors.uiSuccess : CONFIG.colors.uiGold,
           lowRatio: 0,
           pulseWhenLow: false,
         },
@@ -421,7 +421,7 @@ export function createLinkModes({
       meter: {
         value: state.rechargeProgress,
         max: state.rechargeThreshold,
-        color: CONFIG.colors.uiAccent,
+        color: CONFIG.colors.uiLinkFlow || CONFIG.colors.uiAccent,
         lowRatio: 0,
         pulseWhenLow: false,
       },

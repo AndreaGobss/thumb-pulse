@@ -42,6 +42,41 @@ export function createStage(canvas, { effects, hud }) {
     gradient.addColorStop(1, 'rgba(11, 14, 23, 0)');
     targetCtx.fillStyle = gradient;
     targetCtx.fillRect(0, 0, width, height);
+
+    // Matrice di micro-puntini discreti pre-cachati su tutto il viewport (toggle rapido da CONFIG.render.backgroundDots.enabled)
+    const dots = CONFIG.render.backgroundDots;
+    if (dots && dots.enabled) {
+      const spacing = Math.max(8, Number(dots.spacingPx) || 24);
+      const radius = Math.max(0.5, Number(dots.radiusPx) || 1.1);
+      const maxAlpha = clamp(Number(dots.maxAlpha) || 0.105, 0, 1);
+      const edgeAlpha = clamp(Number(dots.edgeAlpha) ?? 0.04, 0, maxAlpha);
+      const inner = clamp(Number(dots.fadeInnerRatio) ?? 0.25, 0, 0.95);
+      const outer = Math.max(inner + 0.05, Number(dots.fadeOuterRatio) || 1.15);
+
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const maxDist = Math.max(1, Math.hypot(cx, cy) * outer);
+      // Allinea la griglia simmetricamente rispetto al centro del viewport
+      const startX = ((cx % spacing) + spacing) % spacing;
+      const startY = ((cy % spacing) + spacing) % spacing;
+
+      for (let y = startY; y < height; y += spacing) {
+        const dy = y - cy;
+        for (let x = startX; x < width; x += spacing) {
+          const d = clamp(Math.hypot(x - cx, dy) / maxDist, 0, 1);
+          const t = d <= inner ? 0 : (d - inner) / (1 - inner);
+          // Smoothstep da maxAlpha (centro) verso edgeAlpha (bordi/angoli) così resta visibile su tutto lo schermo
+          const fade = 1 - t * t * (3 - 2 * t);
+          const alpha = edgeAlpha + (maxAlpha - edgeAlpha) * fade;
+          if (alpha <= 0.004) continue;
+
+          targetCtx.fillStyle = `rgba(248, 250, 252, ${alpha.toFixed(4)})`;
+          targetCtx.beginPath();
+          targetCtx.arc(x, y, radius, 0, Math.PI * 2);
+          targetCtx.fill();
+        }
+      }
+    }
   }
 
   function rebuildBackgroundCache() {
