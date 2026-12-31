@@ -4,7 +4,7 @@
  * offline (o in modalità aereo) il gioco si avvia istantaneamente dalla cache precachata.
  */
 
-const CACHE_NAME = 'thumbpulse-v2';
+const CACHE_NAME = 'thumbpulse-v3';
 
 const PRECACHE_ASSETS = [
   './',

@@ -1,37 +1,37 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <radialGradient id="bg-base" cx="50%" cy="46%" r="62%">
-      <stop offset="0%" stop-color="#13192b" />
-      <stop offset="65%" stop-color="#0b0e17" />
+    <radialGradient id="bg" cx="50%" cy="44%" r="65%">
+      <stop offset="0%" stop-color="#151d30" />
+      <stop offset="68%" stop-color="#0b0e17" />
       <stop offset="100%" stop-color="#070a11" />
     </radialGradient>
-    <radialGradient id="accent-glow" cx="50%" cy="48%" r="48%">
-      <stop offset="0%" stop-color="#a78bfa" stop-opacity="0.18" />
-      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0" />
+    <radialGradient id="glow" cx="52%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.20" />
+      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0" />
     </radialGradient>
   </defs>
 
-  <!-- Matte dark-slate background matching ui-preview -->
-  <rect width="512" height="512" fill="url(#bg-base)" />
-  <rect width="512" height="512" fill="url(#accent-glow)" />
+  <rect width="512" height="512" fill="url(#bg)" />
+  <rect width="512" height="512" fill="url(#glow)" />
 
-  <!-- Outer subtle accent ring -->
-  <circle cx="256" cy="256" r="196" fill="none" stroke="#a78bfa" stroke-opacity="0.38" stroke-width="6.5" />
+  <!-- Puntini discreti stile ui-preview -->
+  <g fill="#f8fafc" opacity="0.11">
+    <circle cx="116" cy="116" r="5.5" /><circle cx="256" cy="116" r="5.5" /><circle cx="396" cy="116" r="5.5" />
+    <circle cx="116" cy="256" r="5.5" /><circle cx="396" cy="256" r="5.5" />
+    <circle cx="116" cy="396" r="5.5" /><circle cx="256" cy="396" r="5.5" /><circle cx="396" cy="396" r="5.5" />
+  </g>
 
-  <!-- Inner dashed guide orbit -->
-  <circle cx="256" cy="256" r="132" fill="none" stroke="#f8fafc" stroke-opacity="0.13" stroke-width="4" stroke-dasharray="14 20" />
+  <!-- Ponte luminoso tra i due nodi -->
+  <line x1="166" y1="312" x2="338" y2="206" stroke="#2dd4bf" stroke-opacity="0.30" stroke-width="34" stroke-linecap="round" />
+  <line x1="166" y1="312" x2="338" y2="206" stroke="#2dd4bf" stroke-width="14" stroke-linecap="round" />
 
-  <!-- Diagonal link between the two thumb nodes -->
-  <line x1="160" y1="290" x2="352" y2="222" stroke="#a78bfa" stroke-opacity="0.52" stroke-width="10" stroke-linecap="round" />
+  <!-- Nodo sinistro -->
+  <circle cx="166" cy="312" r="72" fill="#0d121f" stroke="#2dd4bf" stroke-width="18" />
+  <circle cx="166" cy="312" r="16" fill="#2dd4bf" />
 
-  <!-- Left thumb node -->
-  <circle cx="160" cy="290" r="56" fill="#0d121f" />
-  <circle cx="160" cy="290" r="56" fill="#a78bfa" fill-opacity="0.18" stroke="#a78bfa" stroke-width="10" />
-  <circle cx="160" cy="290" r="11" fill="#a78bfa" />
-
-  <!-- Right thumb node with crisp approach ring -->
-  <circle cx="352" cy="222" r="90" fill="none" stroke="#f8fafc" stroke-opacity="0.56" stroke-width="6" />
-  <circle cx="352" cy="222" r="56" fill="#0d121f" />
-  <circle cx="352" cy="222" r="56" fill="#a78bfa" fill-opacity="0.26" stroke="#a78bfa" stroke-width="10" />
-  <circle cx="352" cy="222" r="11.5" fill="#f8fafc" />
+  <!-- Nodo destro con anello eco/approach -->
+  <circle cx="338" cy="206" r="108" fill="none" stroke="#f8fafc" stroke-opacity="0.46" stroke-width="8" />
+  <circle cx="338" cy="206" r="72" fill="#0d121f" />
+  <circle cx="338" cy="206" r="72" fill="#2dd4bf" fill-opacity="0.16" stroke="#2dd4bf" stroke-width="18" />
+  <circle cx="338" cy="206" r="20" fill="#f8fafc" />
 </svg>
