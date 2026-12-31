@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg-glow" cx="50%" cy="50%" r="58%">
+      <stop offset="0%" stop-color="#172038" />
+      <stop offset="100%" stop-color="#0b0e17" />
+    </radialGradient>
+    <linearGradient id="ring-grad" x1="15%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="50%" stop-color="#a78bfa" />
+      <stop offset="100%" stop-color="#f472b6" />
+    </linearGradient>
+    <linearGradient id="link-grad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="50%" stop-color="#fef08a" />
+      <stop offset="100%" stop-color="#f472b6" />
+    </linearGradient>
+    <filter id="soft-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="10" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg-glow)" />
+
+  <!-- Outer subtle approach orbit -->
+  <circle cx="256" cy="256" r="196" fill="none" stroke="rgba(248,250,252,0.12)" stroke-width="4" stroke-dasharray="10 14" />
+
+  <!-- Main neon pulse ring -->
+  <circle cx="256" cy="256" r="154" fill="none" stroke="url(#ring-grad)" stroke-width="14" filter="url(#soft-glow)" opacity="0.92" />
+  <circle cx="256" cy="256" r="154" fill="none" stroke="rgba(255,255,255,0.42)" stroke-width="3" />
+
+  <!-- Energy bridge connecting two thumb nodes -->
+  <line x1="184" y1="256" x2="328" y2="256" stroke="url(#link-grad)" stroke-width="14" stroke-linecap="round" opacity="0.45" />
+  <line x1="184" y1="256" x2="328" y2="256" stroke="url(#link-grad)" stroke-width="6" stroke-linecap="round" />
+
+  <!-- Left cyan node -->
+  <circle cx="184" cy="256" r="42" fill="rgba(56,189,248,0.24)" stroke="#38bdf8" stroke-width="8" filter="url(#soft-glow)" />
+  <circle cx="184" cy="256" r="11" fill="#f8fafc" />
+
+  <!-- Right rose node -->
+  <circle cx="328" cy="256" r="42" fill="rgba(244,114,182,0.24)" stroke="#f472b6" stroke-width="8" filter="url(#soft-glow)" />
+  <circle cx="328" cy="256" r="11" fill="#f8fafc" />
+</svg>

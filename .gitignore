@@ -1,0 +1,16 @@
+# Documentazione interna / istruzioni agente
+AGENTS.md
+
+# Sandbox e lab di tuning locali
+sound-lab.html
+target-lab.html
+link-lab.html
+ui-preview.html
+
+# OS, editor e file temporanei
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+node_modules/
