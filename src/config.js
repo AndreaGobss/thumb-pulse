@@ -13,7 +13,7 @@ export const MODES = {
     id: 'zen',
     game: 'classic',
     label: 'Zen',
-    subtitle: 'Per paponi gay · Nessun game over',
+    subtitle: 'Ritmo lento · Nessun game over',
     hasGameOver: false,
     health: null,
     combo: {
@@ -68,7 +68,7 @@ export const MODES = {
     id: 'arcade',
     game: 'classic',
     label: 'Arcade',
-    subtitle: 'Swishhh · Difficoltà a onde',
+    subtitle: 'Difficoltà a onde',
     hasGameOver: true,
     health: {
       max: 100,
