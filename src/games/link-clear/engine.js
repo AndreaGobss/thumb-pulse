@@ -92,12 +92,31 @@ export function createLinkClearEngine({
   let dragPointerId = null;
   let dragStartedFromArmed = false;
   let dragMovedOutOfStart = false;
+  let lastDragMoveAt = 0;
   let pendingCascade = null;
   let awaitingSettleCheck = false;
   let lastGameNow = 0;
   let activeUntilGameNow = 0;
+  const dragPointerBuf = { x: 0, y: 0 };
 
   const IDLE_COOLDOWN_MS = 420; // mantiene rAF attivo abbastanza per completare l'easing della barra HUD
+  const DRAG_HOLD_DELAY_MS = 220; // dopo 220ms col dito fermo in drag scende a cadenza di mantenimento
+
+  function compactExpiredInPlace(list, now) {
+    let writeIdx = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      if (now - item.createdAt < item.durationMs) {
+        if (writeIdx !== i) {
+          list[writeIdx] = item;
+        }
+        writeIdx += 1;
+      }
+    }
+    if (writeIdx !== list.length) {
+      list.length = writeIdx;
+    }
+  }
 
   const telemetry = {
     movesMade: 0,
@@ -834,10 +853,13 @@ export function createLinkClearEngine({
       dragPointerId = pointer.pointerId;
       dragStartedFromArmed = true;
       dragMovedOutOfStart = false;
+      lastDragMoveAt = eventTime;
       node.selectedAt = eventTime;
       state.activeChain = [armedNode, node];
       state.isLoopClosed = false;
-      state.dragPointerPx = { x: pointer.x, y: pointer.y };
+      dragPointerBuf.x = pointer.x;
+      dragPointerBuf.y = pointer.y;
+      state.dragPointerPx = dragPointerBuf;
       refreshLivePreview();
       const { tier, crossedUp } = syncLiveEscalation(eventTime);
       playLiveStepFeedback(1, tier, crossedUp);
@@ -847,11 +869,14 @@ export function createLinkClearEngine({
     dragPointerId = pointer.pointerId;
     dragStartedFromArmed = armedNode !== null && armedNode.id === node.id;
     dragMovedOutOfStart = false;
+    lastDragMoveAt = eventTime;
     node.selectedAt = eventTime;
     state.activeChain = [node];
     state.isLoopClosed = false;
     state.specialPreview = null;
-    state.dragPointerPx = { x: pointer.x, y: pointer.y };
+    dragPointerBuf.x = pointer.x;
+    dragPointerBuf.y = pointer.y;
+    state.dragPointerPx = dragPointerBuf;
     audio.playLinkStep?.(0, false);
   }
 
@@ -860,7 +885,14 @@ export function createLinkClearEngine({
       return;
     }
 
-    state.dragPointerPx = { x: pointer.x, y: pointer.y };
+    const movedEnough =
+      Math.abs(pointer.x - dragPointerBuf.x) > 0.5 || Math.abs(pointer.y - dragPointerBuf.y) > 0.5;
+    dragPointerBuf.x = pointer.x;
+    dragPointerBuf.y = pointer.y;
+    state.dragPointerPx = dragPointerBuf;
+    if (movedEnough) {
+      lastDragMoveAt = eventTime;
+    }
 
     const hovered = findNodeAtPoint(pointer.x, pointer.y, metrics, cfg.grid.dragHitRadiusRatio);
     if (!hovered) {
@@ -994,11 +1026,9 @@ export function createLinkClearEngine({
       modes.evaluateBoardSettle(gameNow);
     }
 
-    state.effects = state.effects.filter((fx) => gameNow - fx.createdAt < fx.durationMs);
-    state.beamFlashes = state.beamFlashes.filter((ray) => gameNow - ray.createdAt < ray.durationMs);
-    state.sparkFlashes = state.sparkFlashes.filter(
-      (arc) => gameNow - arc.createdAt < arc.durationMs
-    );
+    compactExpiredInPlace(state.effects, gameNow);
+    compactExpiredInPlace(state.beamFlashes, gameNow);
+    compactExpiredInPlace(state.sparkFlashes, gameNow);
 
     if (state.shake && gameNow - state.shake.startedAt >= state.shake.durationMs) {
       state.shake = null;
@@ -1139,18 +1169,17 @@ export function createLinkClearEngine({
 
   /**
    * Policy di scheduling per `core/session.js`:
-   * - `'active'`: piena fluidità nativa (drag, cascate, caduta nodi, effetti o easing HUD);
-   * - `'idle-ambient'`: ~24 fps quando la griglia è ferma ma pulsa un nodo speciale o armato;
+   * - `'active'`: piena fluidità (drag in movimento, cascate, caduta nodi, effetti o easing HUD);
+   * - `'drag-hold'`: ~35 fps quando tieni il dito fermo a pensare su una catena >= 2 (risveglio istantaneo al primo move);
+   * - `'idle-ambient'`: ~14 fps quando la griglia è ferma ma pulsa un nodo speciale o armato;
    * - `'idle'`: 0 fps (rAF spento) a griglia ferma o bloccata a 0 mosse in attesa di carta; risveglio al tocco.
    */
   function getFramePolicy(gameNow = lastGameNow) {
-    const isBusy =
+    const hasTransientWork =
       pendingCascade !== null ||
       awaitingSettleCheck ||
       cards.hasQueuedActions() ||
       modes.isTransitionPending() ||
-      dragPointerId !== null ||
-      state.activeChain.length > 0 ||
       state.effects.length > 0 ||
       state.beamFlashes.length > 0 ||
       state.sparkFlashes.length > 0 ||
@@ -1163,9 +1192,22 @@ export function createLinkClearEngine({
       (state.lastShuffleAt !== null && gameNow - state.lastShuffleAt < 950) ||
       board.hasActiveAnimations(gameNow);
 
-    if (isBusy) {
+    if (hasTransientWork) {
       activeUntilGameNow = Math.max(activeUntilGameNow, gameNow + IDLE_COOLDOWN_MS);
       return 'active';
+    }
+
+    if (dragPointerId !== null || state.activeChain.length > 0) {
+      const sinceMove = gameNow - lastDragMoveAt;
+      if (sinceMove < DRAG_HOLD_DELAY_MS) {
+        return 'active';
+      }
+      // Dito fermo durante drag: catena >= 2 mantiene l'impulso luminoso fluido a ~35fps;
+      // dito fermo su 1 solo nodo non ha impulsi da animare -> idle-ambient o idle puro
+      if (state.activeChain.length >= 2) {
+        return 'drag-hold';
+      }
+      return state.armedNodeId !== null || board.countSpecial() > 0 ? 'idle-ambient' : 'idle';
     }
 
     if (gameNow < activeUntilGameNow) {

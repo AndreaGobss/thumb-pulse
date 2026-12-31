@@ -19,6 +19,7 @@ export function createStage(canvas, { effects, hud }) {
   let height = 1;
   let dpr = 1;
   let safeAreaTop = 0;
+  let metricsSnapshot = { width, height, dpr, safeAreaTop };
 
   // Cache offscreen dello sfondo statico: evita di ricreare un radialGradient full-screen ogni frame
   let bgCacheCanvas = null;
@@ -105,11 +106,19 @@ export function createStage(canvas, { effects, hud }) {
     hud.resetVisuals();
   }
 
-  function resize(cssWidth, cssHeight, nextDpr, nextSafeAreaTop = 0) {
+  function resize(
+    cssWidth,
+    cssHeight,
+    nextDpr,
+    nextSafeAreaTop = 0,
+    maxDprOverride = CONFIG.render.maxDpr
+  ) {
     width = Math.max(1, cssWidth);
     height = Math.max(1, cssHeight);
-    dpr = clamp(nextDpr || 1, 1, CONFIG.render.maxDpr);
+    const maxAllowedDpr = Math.max(1, Number(maxDprOverride) || CONFIG.render.maxDpr);
+    dpr = clamp(nextDpr || 1, 1, maxAllowedDpr);
     safeAreaTop = Math.max(0, nextSafeAreaTop);
+    metricsSnapshot = { width, height, dpr, safeAreaTop };
 
     // Dimensiona il backing store in pixel fisici per nitidezza nativa
     canvas.width = Math.round(width * dpr);
@@ -121,12 +130,7 @@ export function createStage(canvas, { effects, hud }) {
   }
 
   function getMetrics() {
-    return {
-      width,
-      height,
-      dpr,
-      safeAreaTop,
-    };
+    return metricsSnapshot;
   }
 
   function drawBackground() {
@@ -172,13 +176,14 @@ export function createStage(canvas, { effects, hud }) {
         state.effects,
         effectNow,
         effectRadius,
-        getEffectPalette
+        getEffectPalette,
+        dpr
       );
     }
 
     ctx.restore();
 
-    hud.drawHud(ctx, width, safeAreaTop, state, now, clampedDt);
+    hud.drawHud(ctx, width, safeAreaTop, state, now, clampedDt, dpr);
   }
 
   return {

@@ -24,7 +24,7 @@ export const LINK_CONFIG = {
     loopMode: 'clear-color',
     minChainLength: 2,
     minLoopNodesOrtho: 4, // ciclo minimo in 4 direzioni (quadrato 2×2)
-    minLoopNodesDiag: 6, // ciclo minimo in 8 direzioni (evita loop accidentali su rombi da 4)
+    minLoopNodesDiag: 9, // ciclo minimo in 8 direzioni (evita loop accidentali su rombi da 4)
     colorCount: 5, // partenza a 5 forme/colori per bilanciare la connettività a 8 direzioni
     maxColorCount: 6, // tetto massimo forme/colori (entra il 6° tipo in progressione)
     unlockExtraColorAtTier: 2, // dopo quante ricariche entra il 6° colore nei nuovi spawn (0 = off)
@@ -64,9 +64,10 @@ export const LINK_CONFIG = {
         id: 'nova',
         kind: 'special',
         special: 'nova',
+        overchargeMinChain: 6,
         title: 'Nova 3×3',
         badge: '+2 Mosse',
-        desc: 'Genera un nodo esplosivo che detona un’area 3×3 sulla griglia.',
+        desc: 'Genera un nodo esplosivo 3×3 (stella da 13 celle su catena 6+).',
         moves: 2,
         accent: '#fb923c',
       },
@@ -75,18 +76,19 @@ export const LINK_CONFIG = {
         kind: 'special',
         special: 'prism',
         title: 'Prism',
-        badge: '+2 Mosse',
+        badge: '+3 Mosse',
         desc: 'Jolly ponte: collega e cambia colore dentro la stessa catena.',
-        moves: 2,
+        moves: 3,
         accent: '#e879f9',
       },
       {
         id: 'beam',
         kind: 'special',
         special: 'beam',
+        overchargeMinChain: 6,
         title: 'Beam',
         badge: '+2 Mosse',
-        desc: 'Spara un laser lungo la direzione di ingresso (riga, colonna o diagonale).',
+        desc: 'Spara un laser lungo la direzione di ingresso (croce +/× su catena 6+).',
         moves: 2,
         accent: '#38bdf8',
       },
@@ -119,9 +121,9 @@ export const LINK_CONFIG = {
         clusterMin: 3,
         clusterMax: 4,
         title: 'Calamita',
-        badge: '+2 Mosse',
+        badge: '+1 Mossa',
         desc: 'Avvicina i nodi dello stesso colore in gruppi giocabili senza toccare gli speciali.',
-        moves: 2,
+        moves: 1,
         accent: '#a78bfa',
       },
       {

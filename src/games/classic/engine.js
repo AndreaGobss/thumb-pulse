@@ -856,8 +856,20 @@ export function createClassicEngine({
       }
     }
 
-    // 3. Rimozione effetti visivi terminati
-    state.effects = state.effects.filter((fx) => gameNow - fx.createdAt < fx.durationMs);
+    // 3. Rimozione effetti visivi terminati in-place (zero allocazioni quando nulla scade)
+    let writeIdx = 0;
+    for (let i = 0; i < state.effects.length; i += 1) {
+      const fx = state.effects[i];
+      if (gameNow - fx.createdAt < fx.durationMs) {
+        if (writeIdx !== i) {
+          state.effects[writeIdx] = fx;
+        }
+        writeIdx += 1;
+      }
+    }
+    if (writeIdx !== state.effects.length) {
+      state.effects.length = writeIdx;
+    }
 
     if (state.shake && gameNow - state.shake.startedAt >= state.shake.durationMs) {
       state.shake = null;

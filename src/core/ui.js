@@ -45,6 +45,7 @@ export function createUI({
     settingVolume: document.getElementById('setting-volume'),
     settingVolumeValue: document.getElementById('setting-volume-value'),
     settingHaptics: document.getElementById('setting-haptics'),
+    settingLimit60Hz: document.getElementById('setting-limit-60hz'),
     pauseActions: document.getElementById('pause-actions'),
     resumeBtn: document.getElementById('resume-btn'),
     restartBtn: document.getElementById('restart-btn'),
@@ -224,6 +225,7 @@ export function createUI({
     const volPct = Math.round(settings.masterVolume * 100);
     el.settingAudio?.setAttribute('aria-checked', String(Boolean(settings.audioEnabled)));
     el.settingHaptics?.setAttribute('aria-checked', String(Boolean(settings.hapticsEnabled)));
+    el.settingLimit60Hz?.setAttribute('aria-checked', String(Boolean(settings.limit60Hz)));
 
     if (el.settingVolume) {
       el.settingVolume.value = String(volPct);
@@ -641,6 +643,13 @@ export function createUI({
     settings = { ...settings, hapticsEnabled: !settings.hapticsEnabled };
     renderSettingsControls();
     onSettingsChange?.({ hapticsEnabled: settings.hapticsEnabled });
+  });
+
+  el.settingLimit60Hz?.addEventListener('click', () => {
+    settings = { ...settings, limit60Hz: !settings.limit60Hz };
+    renderSettingsControls();
+    onUiFeedback?.(false);
+    onSettingsChange?.({ limit60Hz: settings.limit60Hz });
   });
 
   el.cardDock?.addEventListener('contextmenu', (e) => {

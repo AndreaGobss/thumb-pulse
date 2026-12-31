@@ -39,6 +39,7 @@ function getDefaultData() {
       audioEnabled: Boolean(CONFIG.audio.enabled && !CONFIG.audio.startMuted),
       masterVolume: clampVolume(CONFIG.audio.masterVolume),
       hapticsEnabled: Boolean(CONFIG.haptics.enabled),
+      limit60Hz: Boolean(CONFIG.render.limit60HzDefault),
     },
     stats: {
       // Campi storici di Classic mantenuti 1:1 per piena retrocompatibilità con localStorage esistente
@@ -83,6 +84,10 @@ export function createStorage() {
               typeof rawSettings.hapticsEnabled === 'boolean'
                 ? rawSettings.hapticsEnabled
                 : defaults.settings.hapticsEnabled,
+            limit60Hz:
+              typeof rawSettings.limit60Hz === 'boolean'
+                ? rawSettings.limit60Hz
+                : defaults.settings.limit60Hz,
           },
           stats: {
             arcadeBestScore: toNonNegativeInt(rawStats.arcadeBestScore),
@@ -176,6 +181,9 @@ export function createStorage() {
     }
     if (typeof partial.hapticsEnabled === 'boolean') {
       next.hapticsEnabled = partial.hapticsEnabled;
+    }
+    if (typeof partial.limit60Hz === 'boolean') {
+      next.limit60Hz = partial.limit60Hz;
     }
 
     cache.settings = next;

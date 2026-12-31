@@ -152,11 +152,30 @@ export function createLinkBoard(initialConfig) {
     return chosen;
   }
 
-  /** Restituisce tutti i nodi attivi nel quadrato 3×3 centrato su `centerNode`, ordinati per distanza. */
-  function getNovaBlastNodes(centerNode) {
+  /**
+   * Restituisce tutti i nodi attivi nell'area di detonazione di Nova centrata su `centerNode`,
+   * ordinati per distanza:
+   * - base: quadrato 3×3 (fino a 9 celle);
+   * - `expanded: true` (Overcharge 6+): stella/diamante raggio 2 (3×3 + 4 punte cardinali, fino a 13 celle).
+   */
+  function getNovaBlastNodes(centerNode, { expanded = false } = {}) {
     const out = [];
     for (let dr = -1; dr <= 1; dr += 1) {
       for (let dc = -1; dc <= 1; dc += 1) {
+        const node = getNode(centerNode.col + dc, centerNode.row + dr);
+        if (node && !node.popped) {
+          out.push(node);
+        }
+      }
+    }
+    if (expanded) {
+      const tips = [
+        [2, 0],
+        [-2, 0],
+        [0, 2],
+        [0, -2],
+      ];
+      for (const [dc, dr] of tips) {
         const node = getNode(centerNode.col + dc, centerNode.row + dr);
         if (node && !node.popped) {
           out.push(node);

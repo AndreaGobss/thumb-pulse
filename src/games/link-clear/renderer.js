@@ -96,10 +96,16 @@ function traceNodeShape(ctx, shape, radius) {
  * la scia di selezione (multicolore attraverso Prism) e il preview di Loop/esplosioni.
  */
 export function createLinkRenderer(getConfig) {
-  // Cache offscreen per frame statico della griglia e sprite dei nodi (evita shadowBlur & radialGradient a 120Hz)
+  // Cache offscreen per frame statico della griglia, layer nodi fermi e sprite dei nodi
   let boardCache = { key: '', canvas: null };
+  let staticNodesCache = { key: '', canvas: null, ctx: null };
   let spriteBucketKey = '';
   const spriteCache = new Map();
+  // Buffer riusati per ridurre le allocazioni per-frame (zero GC churn)
+  const selectedIdsScratch = new Set();
+  const chainPtsScratch = [];
+  const dynamicNodesScratch = [];
+  const transformOut = { scaleX: 1, scaleY: 1 };
 
   function createOffscreenCanvas(physW, physH) {
     if (typeof document === 'undefined') return null;
@@ -137,8 +143,13 @@ export function createLinkRenderer(getConfig) {
       ? Math.max(14, (st.glowBlurPx ?? 18) * 0.85)
       : Math.min(11, (st.glowBlurPx ?? 14) * 0.52);
 
-    // Margine generoso per includere il glow completo e le punte di stella/triangolo/diamante
-    const pad = Math.ceil(glowBlur * 1.7 + r * 0.3 + 6);
+    // Bounding-box aderente al raggio effettivo di forma + glow visibile (taglia ~45% di pixel trasparenti)
+    const shapeExtra =
+      spec.shape === 'star' || spec.shape === 'triangle' || spec.shape === 'diamond'
+        ? r * 0.18
+        : r * 0.08;
+    const glowMargin = highlight ? glowBlur * 1.35 + 4 : glowBlur * 1.15 + 3;
+    const pad = Math.ceil(glowMargin + shapeExtra);
     const halfCss = Math.ceil(r + pad);
     const sizeCss = halfCss * 2;
     const off = createOffscreenCanvas(sizeCss * dpr, sizeCss * dpr);
@@ -191,7 +202,7 @@ export function createLinkRenderer(getConfig) {
     if (cached) return cached;
 
     const blur = isSelected ? 22 : 14;
-    const pad = Math.ceil(blur * 1.65 + r * 0.25 + 6);
+    const pad = Math.ceil(blur * 1.35 + r * 0.18 + 4);
     const halfCss = Math.ceil(r + pad);
     const sizeCss = halfCss * 2;
     const off = createOffscreenCanvas(sizeCss * dpr, sizeCss * dpr);
@@ -283,7 +294,7 @@ export function createLinkRenderer(getConfig) {
       sctx.fill();
       sctx.restore();
     } else if (special === 'prism') {
-      // Halo prismatico pre-sfocato (la sfumatura rotante interna resta live ma senza shadowBlur)
+      // Corpo prismatico completo pre-renderizzato (ruotato via ctx.rotate senza createLinearGradient a 120Hz)
       sctx.save();
       sctx.shadowColor = cfg.juice.prismColor || '#e879f9';
       sctx.shadowBlur = blur;
@@ -292,6 +303,26 @@ export function createLinkRenderer(getConfig) {
       sctx.strokeStyle = rgba(cfg.juice.prismColor || '#e879f9', isSelected ? 0.9 : 0.65);
       sctx.stroke();
       sctx.restore();
+
+      const grad = sctx.createLinearGradient(-r, 0, r, 0);
+      grad.addColorStop(0, '#38bdf8');
+      grad.addColorStop(0.35, '#e879f9');
+      grad.addColorStop(0.7, '#facc15');
+      grad.addColorStop(1, '#34d399');
+
+      traceRoundedPolygon(sctx, 6, r * 1.08, -Math.PI / 2, 0.16);
+      sctx.fillStyle = grad;
+      sctx.globalAlpha = isSelected ? 0.52 : 0.34;
+      sctx.fill();
+      sctx.globalAlpha = 1;
+      sctx.lineWidth = 2.8;
+      sctx.strokeStyle = isSelected ? '#ffffff' : grad;
+      sctx.stroke();
+
+      // Diamante bianco interno
+      traceRoundedPolygon(sctx, 4, r * 0.52, -Math.PI / 2, 0.15);
+      sctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+      sctx.fill();
     }
 
     const entry = { canvas: off, halfCss, sizeCss };
@@ -442,7 +473,9 @@ export function createLinkRenderer(getConfig) {
       }
     }
 
-    return { scaleX, scaleY };
+    transformOut.scaleX = scaleX;
+    transformOut.scaleY = scaleY;
+    return transformOut;
   }
 
   function drawBoardFrame(ctx, layout, cfg, dpr = 1) {
@@ -696,8 +729,18 @@ export function createLinkRenderer(getConfig) {
   ) {
     if (!chain || chain.length === 0) return;
 
-    const pts = chain.map((node) => cellCenterPx(node.visualX ?? node.col, node.visualY, layout));
-    const tailNode = chain[chain.length - 1];
+    const chainLen = chain.length;
+    for (let i = 0; i < chainLen; i += 1) {
+      const node = chain[i];
+      let slot = chainPtsScratch[i];
+      if (!slot) {
+        slot = { x: 0, y: 0 };
+        chainPtsScratch[i] = slot;
+      }
+      slot.x = layout.gridX + ((node.visualX ?? node.col) + 0.5) * layout.cellSize;
+      slot.y = layout.gridY + (node.visualY + 0.5) * layout.cellSize;
+    }
+    const tailNode = chain[chainLen - 1];
     const tailColor = isLoopClosed
       ? loopColor
       : getTypeSpec(tailNode.type, tailNode.special).stroke;
@@ -721,45 +764,62 @@ export function createLinkRenderer(getConfig) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    if (pts.length >= 2) {
-      // Disegna segmento per segmento così l'attraversamento di un Prism sfuma dal vecchio al nuovo colore!
-      for (let i = 0; i < pts.length - 1; i += 1) {
-        const pA = pts[i];
-        const pB = pts[i + 1];
+    if (chainLen >= 2) {
+      const bodyAlpha = isLoopClosed ? 0.56 : isHighTension ? 0.54 : escLive ? 0.48 : 0.42;
+      const outerW = Math.max(6, layout.nodeRadius * 0.58 * widthMul);
+      const haloW = outerW * (isLoopClosed || isHighTension ? 2.15 : 1.78);
+      const haloAlpha = Math.min(0.55, (isLoopClosed ? 0.34 : 0.24) * glowMul);
+      const coreW = Math.max(2.6, layout.nodeRadius * 0.22 * (isHighTension ? 1.18 : 1));
+      const whiteCore = isLoopClosed || isHighTension;
+
+      // Disegna segmento per segmento: colore solido quando cA === cB (95%+ dei casi), gradiente solo su transizione Prism
+      for (let i = 0; i < chainLen - 1; i += 1) {
+        const pA = chainPtsScratch[i];
+        const pB = chainPtsScratch[i + 1];
         const cA = isLoopClosed
           ? loopColor
           : getTypeSpec(chain[i].type, chain[i].special).stroke;
         const cB = getChainSegmentColor(chain[i], chain[i + 1], isLoopClosed, loopColor);
 
-        const grad = ctx.createLinearGradient(pA.x, pA.y, pB.x, pB.y);
-        const bodyAlpha = isLoopClosed ? 0.56 : isHighTension ? 0.54 : escLive ? 0.48 : 0.42;
-        grad.addColorStop(0, rgba(cA, bodyAlpha));
-        grad.addColorStop(1, rgba(cB, bodyAlpha));
+        let bodyStroke;
+        let coreStroke;
+        if (cA === cB) {
+          bodyStroke = rgba(cA, bodyAlpha);
+          coreStroke = whiteCore ? '#ffffff' : rgba(cA, 0.94);
+        } else {
+          const grad = ctx.createLinearGradient(pA.x, pA.y, pB.x, pB.y);
+          grad.addColorStop(0, rgba(cA, bodyAlpha));
+          grad.addColorStop(1, rgba(cB, bodyAlpha));
+          bodyStroke = grad;
 
-        // Alone esterno morbido + corpo catena senza shadowBlur
-        const outerW = Math.max(6, layout.nodeRadius * 0.58 * widthMul);
-        ctx.save();
-        ctx.globalAlpha = Math.min(0.55, (isLoopClosed ? 0.34 : 0.24) * glowMul);
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = outerW * (isLoopClosed || isHighTension ? 2.15 : 1.78);
+          if (whiteCore) {
+            coreStroke = '#ffffff';
+          } else {
+            const coreGrad = ctx.createLinearGradient(pA.x, pA.y, pB.x, pB.y);
+            coreGrad.addColorStop(0, rgba(cA, 0.94));
+            coreGrad.addColorStop(1, rgba(cB, 0.94));
+            coreStroke = coreGrad;
+          }
+        }
+
+        // Alone esterno morbido + corpo catena + core senza shadowBlur e senza ctx.save() nel loop
+        ctx.globalAlpha = haloAlpha;
+        ctx.strokeStyle = bodyStroke;
+        ctx.lineWidth = haloW;
         ctx.beginPath();
         ctx.moveTo(pA.x, pA.y);
         ctx.lineTo(pB.x, pB.y);
         ctx.stroke();
-        ctx.restore();
 
-        ctx.strokeStyle = grad;
+        ctx.globalAlpha = 1;
         ctx.lineWidth = outerW;
         ctx.beginPath();
         ctx.moveTo(pA.x, pA.y);
         ctx.lineTo(pB.x, pB.y);
         ctx.stroke();
 
-        const coreGrad = ctx.createLinearGradient(pA.x, pA.y, pB.x, pB.y);
-        coreGrad.addColorStop(0, isLoopClosed || isHighTension ? '#ffffff' : rgba(cA, 0.94));
-        coreGrad.addColorStop(1, isLoopClosed || isHighTension ? '#ffffff' : rgba(cB, 0.94));
-        ctx.strokeStyle = coreGrad;
-        ctx.lineWidth = Math.max(2.6, layout.nodeRadius * 0.22 * (isHighTension ? 1.18 : 1));
+        ctx.strokeStyle = coreStroke;
+        ctx.lineWidth = coreW;
         ctx.beginPath();
         ctx.moveTo(pA.x, pA.y);
         ctx.lineTo(pB.x, pB.y);
@@ -768,8 +828,8 @@ export function createLinkRenderer(getConfig) {
     }
 
     // Filo elastico morbido dall'ultimo nodo verso il dito
-    if (pointerPx && !isLoopClosed && pts.length >= 1) {
-      const last = pts[pts.length - 1];
+    if (pointerPx && !isLoopClosed && chainLen >= 1) {
+      const last = chainPtsScratch[chainLen - 1];
       const dx = pointerPx.x - last.x;
       const dy = pointerPx.y - last.y;
       const dist = Math.hypot(dx, dy);
@@ -777,10 +837,7 @@ export function createLinkRenderer(getConfig) {
         const clamped = Math.min(dist, layout.cellSize * 1.15);
         const ex = last.x + (dx / dist) * clamped;
         const ey = last.y + (dy / dist) * clamped;
-        const grad = ctx.createLinearGradient(last.x, last.y, ex, ey);
-        grad.addColorStop(0, rgba(tailColor, isHighTension ? 0.85 : 0.72));
-        grad.addColorStop(1, rgba(tailColor, 0.12));
-        ctx.strokeStyle = grad;
+        ctx.strokeStyle = rgba(tailColor, isHighTension ? 0.6 : 0.48);
         ctx.lineWidth = Math.max(2.2, layout.nodeRadius * 0.2 * widthMul);
         ctx.beginPath();
         ctx.moveTo(last.x, last.y);
@@ -790,7 +847,7 @@ export function createLinkRenderer(getConfig) {
     }
 
     // Impulsi luminosi che scorrono lungo la catena selezionata (1 base, 2 in Tier 1, 3 in Tier 2)
-    if (pts.length >= 2) {
+    if (chainLen >= 2) {
       const cycle = !escLive
         ? 0.85
         : escalationTier >= 2
@@ -809,11 +866,11 @@ export function createLinkRenderer(getConfig) {
 
       for (let k = 0; k < pulseCount; k += 1) {
         const flowT = (baseT + k / pulseCount) % 1;
-        const segFloat = flowT * (pts.length - 1);
-        const segIdx = Math.min(pts.length - 2, Math.floor(segFloat));
+        const segFloat = flowT * (chainLen - 1);
+        const segIdx = Math.min(chainLen - 2, Math.floor(segFloat));
         const localT = segFloat - segIdx;
-        const pA = pts[segIdx];
-        const pB = pts[segIdx + 1];
+        const pA = chainPtsScratch[segIdx];
+        const pB = chainPtsScratch[segIdx + 1];
         const px = pA.x + (pB.x - pA.x) * localT;
         const py = pA.y + (pB.y - pA.y) * localT;
 
@@ -1009,8 +1066,16 @@ export function createLinkRenderer(getConfig) {
     }
   }
 
-  /** Disegna i 3 nodi speciali usando corpi/halo pre-cachati (zero shadowBlur per frame). */
-  function drawSpecialNode(ctx, node, layout, now, cfg, dpr, { isSelected, isArmed, beamAngleRad }) {
+  /** Disegna i nodi speciali usando corpi/halo pre-cachati (zero shadowBlur per frame). */
+  function drawSpecialNode(
+    ctx,
+    node,
+    layout,
+    now,
+    cfg,
+    dpr,
+    { isSelected, isArmed, beamAngleRad, beamCross = false }
+  ) {
     const { x, y } = cellCenterPx(node.visualX ?? node.col, node.visualY, layout);
     const { scaleX, scaleY } = computeNodeTransform(node, now, cfg);
     const r = layout.nodeRadius;
@@ -1042,7 +1107,12 @@ export function createLinkRenderer(getConfig) {
         );
       }
     } else if (node.special === 'prism') {
+      // Rotazione fluida dello sprite prismatico pre-cachato (zero createLinearGradient o poligoni per frame)
       if (bodySprite) {
+        const rot = Math.sin(now * 0.0022) * 0.18;
+        if (Math.abs(rot) > 0.002) {
+          ctx.rotate(rot);
+        }
         ctx.drawImage(
           bodySprite.canvas,
           -bodySprite.halfCss,
@@ -1051,29 +1121,6 @@ export function createLinkRenderer(getConfig) {
           bodySprite.sizeCss
         );
       }
-
-      const rot = (now * 0.0014) % (Math.PI * 2);
-      const gx = Math.cos(rot) * r;
-      const gy = Math.sin(rot) * r;
-      const grad = ctx.createLinearGradient(-gx, -gy, gx, gy);
-      grad.addColorStop(0, '#38bdf8');
-      grad.addColorStop(0.35, '#e879f9');
-      grad.addColorStop(0.7, '#facc15');
-      grad.addColorStop(1, '#34d399');
-
-      traceRoundedPolygon(ctx, 6, r * 1.08, -Math.PI / 2, 0.16);
-      ctx.fillStyle = grad;
-      ctx.globalAlpha = isSelected ? 0.52 : 0.34;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 2.8;
-      ctx.strokeStyle = isSelected ? '#ffffff' : grad;
-      ctx.stroke();
-
-      // Diamante bianco interno
-      traceRoundedPolygon(ctx, 4, r * 0.52, -Math.PI / 2 + Math.sin(now * 0.003) * 0.12, 0.15);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-      ctx.fill();
     } else if (node.special === 'beam') {
       const hasLiveAxis = typeof beamAngleRad === 'number';
       const rotAngle = hasLiveAxis ? beamAngleRad : 0;
@@ -1109,7 +1156,19 @@ export function createLinkRenderer(getConfig) {
       ctx.lineTo(-span + chev, chev);
       ctx.stroke();
 
-      if (!hasLiveAxis) {
+      if (hasLiveAxis && beamCross) {
+        // Overcharge 6+: accende anche l'asse perpendicolare in bianco pieno (croce + / ×)
+        ctx.beginPath();
+        ctx.moveTo(0, -span);
+        ctx.lineTo(0, span);
+        ctx.moveTo(-chev, -span + chev);
+        ctx.lineTo(0, -span);
+        ctx.lineTo(chev, -span + chev);
+        ctx.moveTo(-chev, span - chev);
+        ctx.lineTo(0, span);
+        ctx.lineTo(chev, span - chev);
+        ctx.stroke();
+      } else if (!hasLiveAxis) {
         ctx.globalAlpha = 0.45;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
@@ -1167,10 +1226,16 @@ export function createLinkRenderer(getConfig) {
       softAlpha = 1,
       highTensionAura = false,
       beamAngleRad,
+      beamCross = false,
     }
   ) {
     if (node.special) {
-      drawSpecialNode(ctx, node, layout, now, cfg, dpr, { isSelected, isArmed, beamAngleRad });
+      drawSpecialNode(ctx, node, layout, now, cfg, dpr, {
+        isSelected,
+        isArmed,
+        beamAngleRad,
+        beamCross,
+      });
       return;
     }
 
@@ -1297,8 +1362,8 @@ export function createLinkRenderer(getConfig) {
           : cfg.juice.impactColor || '#facc15';
       } else if (hasNova || hasBeam || hasSpark) {
         const tags = [];
-        if (hasNova) tags.push('NOVA');
-        if (hasBeam) tags.push('BEAM');
+        if (hasNova) tags.push(state.specialPreview?.novaOvercharged ? 'NOVA+' : 'NOVA');
+        if (hasBeam) tags.push(state.specialPreview?.beamOvercharged ? 'BEAM+' : 'BEAM');
         if (hasSpark) tags.push('ARCO');
         text = `${surgePrefix}${tags.join(' + ')} · ×${totalEstimate}`;
         accent = surgeArmed
@@ -1406,7 +1471,10 @@ export function createLinkRenderer(getConfig) {
     }
 
     const activeChain = state.activeChain || [];
-    const selectedIds = new Set(activeChain.map((n) => n.id));
+    selectedIdsScratch.clear();
+    for (let i = 0; i < activeChain.length; i += 1) {
+      selectedIdsScratch.add(activeChain[i].id);
+    }
     const armedId = state.armedNodeId ?? null;
     const preview = state.specialPreview || null;
     const blastIds = preview?.blastNodeIds || null;
@@ -1424,9 +1492,68 @@ export function createLinkRenderer(getConfig) {
         ? state.loopTargetType
         : null;
 
-    ctx.save();
-    traceRoundedRect(ctx, layout.boardX, layout.boardY, layout.boardW, layout.boardH, 22);
-    ctx.clip();
+    const grid = state.grid;
+    const bounceDur = cfg.animation.landingBounceDurationMs ?? 145;
+    const selectDur = cfg.animation.selectPulseDurationMs ?? 150;
+    const spawnDur = cfg.animation.specialSpawnDurationMs ?? 340;
+    const shuffleDur = cfg.animation.shuffleDurationMs ?? 280;
+
+    // Classifica in una sola passata: nodi in movimento/animazione vs nodi statici cachabili,
+    // e verifica se serve lo scissor clip rettangolare (solo per nodi sopra il bordo o raggi Beam)
+    let anyFallingOrSliding = false;
+    let needsClip =
+      (preview?.beamRays?.length || 0) > 0 || (state.beamFlashes?.length || 0) > 0;
+    dynamicNodesScratch.length = 0;
+
+    let staticHash1 = 2166136261;
+    let staticHash2 = 0;
+    let staticCount = 0;
+
+    for (let r = 0; r < grid.length; r += 1) {
+      const row = grid[r];
+      for (let c = 0; c < row.length; c += 1) {
+        const node = row[c];
+        if (!node || node.popped) continue;
+
+        if (node.falling || node.sliding) {
+          anyFallingOrSliding = true;
+          if (node.visualY < 0.25) {
+            needsClip = true;
+          }
+          dynamicNodesScratch.push(node);
+          continue;
+        }
+
+        const isSelected = selectedIdsScratch.has(node.id);
+        const isArmed = armedId !== null && node.id === armedId;
+        const isLoopTarget = loopClearType !== null && !node.special && node.type === loopClearType;
+        const isBlastTarget = Boolean(blastIds && blastIds.has(node.id) && !isSelected);
+        const hasNodeAnim =
+          (node.squashAt !== null && visualNow - node.squashAt < bounceDur) ||
+          (node.selectedAt !== null && visualNow - node.selectedAt < selectDur) ||
+          (node.specialSpawnAt !== null && visualNow - node.specialSpawnAt < spawnDur) ||
+          (node.shuffleAt !== null && visualNow - node.shuffleAt < shuffleDur);
+
+        if (node.special || isSelected || isArmed || isLoopTarget || isBlastTarget || hasNodeAnim) {
+          dynamicNodesScratch.push(node);
+          continue;
+        }
+
+        staticCount += 1;
+        // Hash veloce a 2 accumulatori su (row, col, type) per invalidazione 100% esatta del layer statico
+        const cellCode = ((r * 16 + c) << 4) | (node.type & 0x0f);
+        staticHash1 = Math.imul(staticHash1 ^ cellCode, 16777619);
+        staticHash2 = (staticHash2 * 31 + node.id) | 0;
+      }
+    }
+
+    // Clip rettangolare hardware scissor SOLO quando necessario (mai rounded-rect clip stencil!)
+    if (needsClip) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(layout.boardX, layout.boardY, layout.boardW, layout.boardH);
+      ctx.clip();
+    }
 
     // 1. Scie laser Beam + scariche elettriche Arco (anteprima durante drag e flash allo sparo)
     if (preview?.beamRays?.length > 0) {
@@ -1455,24 +1582,98 @@ export function createLinkRenderer(getConfig) {
       cfg
     );
 
-    // 3. Tutti i nodi (normali e speciali)
-    const grid = state.grid;
-    for (let r = 0; r < grid.length; r += 1) {
-      const row = grid[r];
-      for (let c = 0; c < row.length; c += 1) {
-        const node = row[c];
-        if (!node || node.popped) continue;
+    // 3. Layer dei nodi statici: durante drag e idle-ambient blitta tutti i ~45-55 nodi fermi in 1 solo drawImage
+    const staticAlpha = loopClearType !== null ? 0.36 : tier2SoftAlpha;
+    const useStaticLayer = !anyFallingOrSliding && staticCount >= 6 && typeof document !== 'undefined';
 
-        const isSelected = selectedIds.has(node.id);
+    if (useStaticLayer) {
+      const staticKey = `${boardCache.key}|${spriteBucketKey}|${staticCount}|${staticHash1}|${staticHash2}|${staticAlpha.toFixed(2)}`;
+      if (staticNodesCache.key !== staticKey || !staticNodesCache.canvas) {
+        const physW = Math.max(1, Math.ceil(layout.boardW * dpr));
+        const physH = Math.max(1, Math.ceil(layout.boardH * dpr));
+        if (
+          !staticNodesCache.canvas ||
+          staticNodesCache.canvas.width !== physW ||
+          staticNodesCache.canvas.height !== physH
+        ) {
+          staticNodesCache.canvas = createOffscreenCanvas(physW, physH);
+          staticNodesCache.ctx = staticNodesCache.canvas
+            ? staticNodesCache.canvas.getContext('2d')
+            : null;
+        }
+        const sctx = staticNodesCache.ctx;
+        if (sctx) {
+          sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          sctx.clearRect(0, 0, layout.boardW, layout.boardH);
+          const padX = layout.gridX - layout.boardX;
+          const padY = layout.gridY - layout.boardY;
+          const r = layout.nodeRadius;
+          if (staticAlpha < 0.999) {
+            sctx.globalAlpha = staticAlpha;
+          }
+          for (let rowIdx = 0; rowIdx < grid.length; rowIdx += 1) {
+            const row = grid[rowIdx];
+            for (let colIdx = 0; colIdx < row.length; colIdx += 1) {
+              const node = row[colIdx];
+              if (!node || node.popped || node.special || node.falling || node.sliding) continue;
+              if (
+                selectedIdsScratch.has(node.id) ||
+                (armedId !== null && node.id === armedId) ||
+                (loopClearType !== null && node.type === loopClearType) ||
+                (blastIds && blastIds.has(node.id))
+              ) {
+                continue;
+              }
+              if (
+                (node.squashAt !== null && visualNow - node.squashAt < bounceDur) ||
+                (node.selectedAt !== null && visualNow - node.selectedAt < selectDur) ||
+                (node.specialSpawnAt !== null && visualNow - node.specialSpawnAt < spawnDur) ||
+                (node.shuffleAt !== null && visualNow - node.shuffleAt < shuffleDur)
+              ) {
+                continue;
+              }
+              const sprite = getNormalNodeSprite(node.type, 'idle', r, dpr, cfg);
+              if (sprite) {
+                const cx = padX + (colIdx + 0.5) * layout.cellSize;
+                const cy = padY + (rowIdx + 0.5) * layout.cellSize;
+                sctx.drawImage(
+                  sprite.canvas,
+                  cx - sprite.halfCss,
+                  cy - sprite.halfCss,
+                  sprite.sizeCss,
+                  sprite.sizeCss
+                );
+              }
+            }
+          }
+          sctx.globalAlpha = 1;
+          staticNodesCache.key = staticKey;
+        }
+      }
+
+      if (staticNodesCache.canvas) {
+        ctx.drawImage(
+          staticNodesCache.canvas,
+          layout.boardX,
+          layout.boardY,
+          layout.boardW,
+          layout.boardH
+        );
+      }
+
+      // Disegna live SOLO i nodi dinamici (selezionati, speciali, armati, animati)
+      for (let i = 0; i < dynamicNodesScratch.length; i += 1) {
+        const node = dynamicNodesScratch[i];
+        const isSelected = selectedIdsScratch.has(node.id);
         const isArmed = armedId !== null && node.id === armedId;
         const isLoopTarget = loopClearType !== null && !node.special && node.type === loopClearType;
         const isBlastTarget = Boolean(blastIds && blastIds.has(node.id) && !isSelected);
-        const dimmed =
-          loopClearType !== null && !isLoopTarget && !isSelected && !isBlastTarget;
+        const dimmed = loopClearType !== null && !isLoopTarget && !isSelected && !isBlastTarget;
         const softAlpha =
           !dimmed && !isSelected && !isBlastTarget && !isLoopTarget ? tier2SoftAlpha : 1;
         const highTensionAura = escLiveEnabled && liveEscalationTier >= 2 && isSelected;
         const beamAngleRad = beamAnglesById ? beamAnglesById.get(node.id) : undefined;
+        const beamCross = Boolean(preview?.beamOvercharged);
 
         drawNode(ctx, node, layout, visualNow, cfg, dpr, {
           isSelected,
@@ -1483,7 +1684,40 @@ export function createLinkRenderer(getConfig) {
           softAlpha,
           highTensionAura,
           beamAngleRad,
+          beamCross,
         });
+      }
+    } else {
+      // Caduta gravitazionale / ambiente headless: disegna tutti i nodi direttamente con sprite snelli
+      for (let r = 0; r < grid.length; r += 1) {
+        const row = grid[r];
+        for (let c = 0; c < row.length; c += 1) {
+          const node = row[c];
+          if (!node || node.popped) continue;
+
+          const isSelected = selectedIdsScratch.has(node.id);
+          const isArmed = armedId !== null && node.id === armedId;
+          const isLoopTarget = loopClearType !== null && !node.special && node.type === loopClearType;
+          const isBlastTarget = Boolean(blastIds && blastIds.has(node.id) && !isSelected);
+          const dimmed = loopClearType !== null && !isLoopTarget && !isSelected && !isBlastTarget;
+          const softAlpha =
+            !dimmed && !isSelected && !isBlastTarget && !isLoopTarget ? tier2SoftAlpha : 1;
+          const highTensionAura = escLiveEnabled && liveEscalationTier >= 2 && isSelected;
+          const beamAngleRad = beamAnglesById ? beamAnglesById.get(node.id) : undefined;
+          const beamCross = Boolean(preview?.beamOvercharged);
+
+          drawNode(ctx, node, layout, visualNow, cfg, dpr, {
+            isSelected,
+            isArmed,
+            isLoopTarget,
+            isBlastTarget,
+            dimmed,
+            softAlpha,
+            highTensionAura,
+            beamAngleRad,
+            beamCross,
+          });
+        }
       }
     }
 
@@ -1491,7 +1725,9 @@ export function createLinkRenderer(getConfig) {
       drawImpactReticle(ctx, layout, preview.impactCenter, cfg, visualNow);
     }
 
-    ctx.restore();
+    if (needsClip) {
+      ctx.restore();
+    }
 
     // 4. Effetti perimetrali sul frame della griglia (tensione live + pulse soglia + flash release)
     drawBoardEscalationFrame(ctx, layout, state, cfg, visualNow);

@@ -8,7 +8,7 @@
 
 export function getMinLoopNodes(cfg) {
   return cfg.rules.allowDiagonals
-    ? Math.max(4, Math.round(cfg.rules.minLoopNodesDiag ?? 6))
+    ? Math.max(4, Math.round(cfg.rules.minLoopNodesDiag ?? 9))
     : Math.max(4, Math.round(cfg.rules.minLoopNodesOrtho ?? 4));
 }
 
@@ -115,6 +115,8 @@ export function resolveChainSpecialEffects(chain, board, cfg, options = {}) {
       beamIndirectCount: 0,
       impactTriggered: false,
       impactCenter: null,
+      novaOvercharged: false,
+      beamOvercharged: false,
       triggeredSpecials: 0,
     };
   }
@@ -123,12 +125,20 @@ export function resolveChainSpecialEffects(chain, board, cfg, options = {}) {
   for (const id of chainIds) {
     blastNodeIds.add(id);
   }
+  const uniqueChainLen = chainIds.size;
 
   const deck = cfg.cards?.deck || [];
+  const novaCard = deck.find((c) => c.special === 'nova');
+  const novaOverchargeMin = novaCard?.overchargeMinChain ?? 6;
+  const beamCard = deck.find((c) => c.special === 'beam');
+  const beamOverchargeMin = beamCard?.overchargeMinChain ?? 6;
   const sparkCard = deck.find((c) => c.special === 'spark');
   const sparkTargetCount = sparkCard?.sparkTargets ?? 5;
   const impactCard = deck.find((c) => c.buff === 'impact');
   const impactMinLen = impactCard?.minChainLength ?? 4;
+
+  const novaOvercharged = novaOverchargeMin > 0 && uniqueChainLen >= novaOverchargeMin;
+  const beamOvercharged = beamOverchargeMin > 0 && uniqueChainLen >= beamOverchargeMin;
 
   const lastNormalInChain = [...chain].reverse().find((n) => !n.special);
   const fallbackChainType = lastNormalInChain ? lastNormalInChain.type : -1;
@@ -175,7 +185,9 @@ export function resolveChainSpecialEffects(chain, board, cfg, options = {}) {
     const { kind, node, dc, dr, targetType } = triggerQueue[qIdx++];
     let hitNodes = [];
 
-    if (kind === 'nova' || kind === 'impact-nova') {
+    if (kind === 'nova') {
+      hitNodes = board.getNovaBlastNodes(node, { expanded: novaOvercharged });
+    } else if (kind === 'impact-nova') {
       hitNodes = board.getNovaBlastNodes(node);
     } else if (kind === 'beam') {
       const line = board.getBeamLine(node, dc, dr);
@@ -189,6 +201,20 @@ export function resolveChainSpecialEffects(chain, board, cfg, options = {}) {
         endRow: line.endRow,
         color: cfg.juice.beamColor,
       });
+
+      // Overcharge 6+: aggiunge anche il raggio perpendicolare (-dr, dc) formando una croce + o ×
+      if (beamOvercharged) {
+        const perpLine = board.getBeamLine(node, -line.dr, line.dc);
+        hitNodes = [...hitNodes, ...perpLine.nodes];
+        beamRays.push({
+          beamId: node.id,
+          startCol: perpLine.startCol,
+          startRow: perpLine.startRow,
+          endCol: perpLine.endCol,
+          endRow: perpLine.endRow,
+          color: cfg.juice.beamColor,
+        });
+      }
     } else if (kind === 'spark') {
       hitNodes = board.getSparkTargets(node, targetType, sparkTargetCount, blastNodeIds);
       for (const hit of hitNodes) {
@@ -239,6 +265,8 @@ export function resolveChainSpecialEffects(chain, board, cfg, options = {}) {
     beamIndirectCount: beamHitIds.size,
     impactTriggered,
     impactCenter,
+    novaOvercharged,
+    beamOvercharged,
     triggeredSpecials: triggeredIds.size + (impactTriggered ? 1 : 0),
   };
 }

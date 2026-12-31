@@ -40,6 +40,149 @@ export function createEffects() {
   let comboGlowLevel = 0; // 0..1, interpolato per evitare accensioni/spegnimenti bruschi
   let cachedComboGrad = { ctx: null, key: '', grad: null };
   let cachedDamageGrad = { ctx: null, key: '', grad: null };
+  // Texture offscreen a 1/4 risoluzione per comboGlow e damageFlash (zero shader radiale per-pixel a 120Hz)
+  let cachedComboTex = { key: '', canvas: null, w: 0, h: 0, holeHalf: 0 };
+  let cachedDamageTex = { key: '', canvas: null, w: 0, h: 0, holeHalf: 0 };
+  // Cache gradienti milestone per evitare 3 create*Gradient per frame durante i 420ms del pulse
+  let cachedMilestoneGrads = { ctx: null, key: '', left: null, right: null, rim: null };
+  // Sprite cache per label floating (PERFECT / GOOD / MISS / +score): evita glyph rasterization su ctx.scale
+  const labelSpriteCache = new Map();
+  const MAX_LABEL_SPRITES = 48;
+  // Oggetto riusato per shake offset e array riusato per burstComplete (zero allocazioni per frame)
+  const shakeOffsetOut = { x: 0, y: 0 };
+  const arcPtsScratch = [];
+
+  function buildVignetteTexture(width, height, rgb, innerRadiusRatio) {
+    if (typeof document === 'undefined') return null;
+    // 1/4 risoluzione CSS: per una vignetta radiale ultra-morbida l'upscaling bilineare GPU è identico
+    const tw = Math.max(32, Math.round(width * 0.25));
+    const th = Math.max(32, Math.round(height * 0.25));
+    const off = document.createElement('canvas');
+    off.width = tw;
+    off.height = th;
+    const tctx = off.getContext('2d');
+    if (!tctx) return null;
+
+    const innerR = Math.min(tw, th) * innerRadiusRatio;
+    const outerR = Math.hypot(tw, th) / 2;
+    const grad = tctx.createRadialGradient(tw / 2, th / 2, innerR, tw / 2, th / 2, outerR);
+    grad.addColorStop(0, `rgba(${rgb}, 0)`);
+    grad.addColorStop(1, `rgba(${rgb}, 1)`);
+    tctx.fillStyle = grad;
+    tctx.fillRect(0, 0, tw, th);
+
+    // Semilato del quadrato centrale garantito 100% trasparente (iscritto nel cerchio innerRadius)
+    const innerCss = Math.min(width, height) * innerRadiusRatio;
+    const holeHalf = Math.max(0, Math.floor(innerCss * Math.SQRT1_2) - 4);
+    return { canvas: off, w: tw, h: th, holeHalf };
+  }
+
+  /**
+   * Disegna una vignetta pre-renderizzata saltando il rettangolo centrale completamente trasparente
+   * tramite 4 fasce perimetrali non sovrapposte (taglio ~35-45% dei pixel alpha-blended).
+   */
+  function drawVignetteBorderStrips(ctx, tex, width, height, alpha) {
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const h = tex.holeHalf;
+    const sxScale = tex.w / Math.max(1, width);
+    const syScale = tex.h / Math.max(1, height);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    if (h < 16 || h * 2 >= Math.min(width, height) - 8) {
+      ctx.drawImage(tex.canvas, 0, 0, width, height);
+      ctx.restore();
+      return;
+    }
+
+    const hx0 = Math.max(0, Math.floor(cx - h));
+    const hx1 = Math.min(width, Math.ceil(cx + h));
+    const hy0 = Math.max(0, Math.floor(cy - h));
+    const hy1 = Math.min(height, Math.ceil(cy + h));
+    const midH = hy1 - hy0;
+
+    // Fascia superiore
+    if (hy0 > 0) {
+      ctx.drawImage(tex.canvas, 0, 0, tex.w, hy0 * syScale, 0, 0, width, hy0);
+    }
+    // Fascia inferiore
+    const botH = height - hy1;
+    if (botH > 0) {
+      ctx.drawImage(tex.canvas, 0, hy1 * syScale, tex.w, botH * syScale, 0, hy1, width, botH);
+    }
+    // Fascia sinistra (solo tra hy0 e hy1)
+    if (hx0 > 0 && midH > 0) {
+      ctx.drawImage(
+        tex.canvas,
+        0,
+        hy0 * syScale,
+        hx0 * sxScale,
+        midH * syScale,
+        0,
+        hy0,
+        hx0,
+        midH
+      );
+    }
+    // Fascia destra (solo tra hy0 e hy1)
+    const rightW = width - hx1;
+    if (rightW > 0 && midH > 0) {
+      ctx.drawImage(
+        tex.canvas,
+        hx1 * sxScale,
+        hy0 * syScale,
+        rightW * sxScale,
+        midH * syScale,
+        hx1,
+        hy0,
+        rightW,
+        midH
+      );
+    }
+
+    ctx.restore();
+  }
+
+  function getLabelSprite(text, color, fontSize, dpr) {
+    if (typeof document === 'undefined') return null;
+    const safeDpr = Math.max(1, Math.min(2, dpr || 1));
+    const key = `${text}|${color}|${fontSize}|${safeDpr}`;
+    const cached = labelSpriteCache.get(key);
+    if (cached) return cached;
+
+    if (labelSpriteCache.size >= MAX_LABEL_SPRITES) {
+      // Eviction FIFO semplice per limitare la memoria con punteggi dinamici (+125, +340, ...)
+      const oldestKey = labelSpriteCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        labelSpriteCache.delete(oldestKey);
+      }
+    }
+
+    const off = document.createElement('canvas');
+    const sctx = off.getContext('2d');
+    if (!sctx) return null;
+
+    const fontStr = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    sctx.font = fontStr;
+    const measuredW = Math.ceil(sctx.measureText(text).width || text.length * fontSize * 0.65);
+    const cssW = Math.max(16, measuredW + 10);
+    const cssH = Math.max(16, Math.ceil(fontSize * 1.5) + 4);
+
+    off.width = Math.ceil(cssW * safeDpr);
+    off.height = Math.ceil(cssH * safeDpr);
+    sctx.setTransform(safeDpr, 0, 0, safeDpr, 0, 0);
+    sctx.font = fontStr;
+    sctx.fillStyle = color;
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    sctx.fillText(text, cssW * 0.5, cssH * 0.5);
+
+    const entry = { canvas: off, cssW, cssH, halfW: cssW * 0.5, halfH: cssH * 0.5 };
+    labelSpriteCache.set(key, entry);
+    return entry;
+  }
 
   function resetVisuals() {
     comboGlowLevel = 0;
@@ -593,21 +736,24 @@ export function createEffects() {
   function getShakeOffset(state, now) {
     const shake = state.shake;
     if (!shake) {
-      return { x: 0, y: 0 };
+      shakeOffsetOut.x = 0;
+      shakeOffsetOut.y = 0;
+      return shakeOffsetOut;
     }
 
     const elapsed = now - shake.startedAt;
     if (elapsed < 0 || elapsed >= shake.durationMs) {
-      return { x: 0, y: 0 };
+      shakeOffsetOut.x = 0;
+      shakeOffsetOut.y = 0;
+      return shakeOffsetOut;
     }
 
     const decay = (1 - elapsed / shake.durationMs) ** 2;
     const phase = (elapsed / 1000) * Math.PI * 2 * CONFIG.juice.shake.frequencyHz;
-    return {
-      x: Math.sin(phase) * shake.intensityPx * decay,
-      // Frequenza verticale incommensurabile con quella orizzontale: moto meno meccanico
-      y: Math.cos(phase * 1.3) * shake.intensityPx * decay * 0.7,
-    };
+    shakeOffsetOut.x = Math.sin(phase) * shake.intensityPx * decay;
+    // Frequenza verticale incommensurabile con quella orizzontale: moto meno meccanico
+    shakeOffsetOut.y = Math.cos(phase * 1.3) * shake.intensityPx * decay * 0.7;
+    return shakeOffsetOut;
   }
 
   /**
@@ -650,6 +796,20 @@ export function createEffects() {
         ? CONFIG.colors.comboGlowHardcoreRgb || CONFIG.colors.comboGlowRgb
         : CONFIG.colors.comboGlowRgb;
     const gradKey = `${width}|${height}|${rgb}|${g.innerRadiusRatio}`;
+
+    if (typeof document !== 'undefined') {
+      if (cachedComboTex.key !== gradKey || !cachedComboTex.canvas) {
+        const built = buildVignetteTexture(width, height, rgb, g.innerRadiusRatio);
+        cachedComboTex = built
+          ? { key: gradKey, ...built }
+          : { key: '', canvas: null, w: 0, h: 0, holeHalf: 0 };
+      }
+      if (cachedComboTex.canvas) {
+        drawVignetteBorderStrips(ctx, cachedComboTex, width, height, alpha);
+        return;
+      }
+    }
+
     let gradient = cachedComboGrad.grad;
     if (cachedComboGrad.ctx !== ctx || cachedComboGrad.key !== gradKey || !gradient) {
       const innerRadius = Math.min(width, height) * g.innerRadiusRatio;
@@ -718,6 +878,30 @@ export function createEffects() {
     const midY = height * ((CONFIG.comfortZone.top + CONFIG.comfortZone.bottom) / 2);
     const ry = height * 0.44;
     const scaleY = ry / rx;
+    const rimTop = Math.max(0, midY - ry * 0.88);
+    const rimBottom = Math.min(height, midY + ry * 0.88);
+
+    const msGradKey = `${width}|${height}|${rgb}|${rx.toFixed(1)}`;
+    if (cachedMilestoneGrads.ctx !== ctx || cachedMilestoneGrads.key !== msGradKey) {
+      const leftGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+      leftGrad.addColorStop(0, `rgba(${rgb}, 1)`);
+      leftGrad.addColorStop(0.55, `rgba(${rgb}, 0.42)`);
+      leftGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+
+      const rimGrad = ctx.createLinearGradient(0, rimTop, 0, rimBottom);
+      rimGrad.addColorStop(0, `rgba(${rgb}, 0)`);
+      rimGrad.addColorStop(0.28, `rgba(${rgb}, 0.9)`);
+      rimGrad.addColorStop(0.72, `rgba(${rgb}, 0.9)`);
+      rimGrad.addColorStop(1, `rgba(${rgb}, 0)`);
+
+      cachedMilestoneGrads = {
+        ctx,
+        key: msGradKey,
+        left: leftGrad,
+        right: leftGrad,
+        rim: rimGrad,
+      };
+    }
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -726,11 +910,7 @@ export function createEffects() {
     ctx.save();
     ctx.translate(0, midY);
     ctx.scale(1, scaleY);
-    const leftGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-    leftGrad.addColorStop(0, `rgba(${rgb}, 1)`);
-    leftGrad.addColorStop(0.55, `rgba(${rgb}, 0.42)`);
-    leftGrad.addColorStop(1, `rgba(${rgb}, 0)`);
-    ctx.fillStyle = leftGrad;
+    ctx.fillStyle = cachedMilestoneGrads.left;
     ctx.fillRect(0, -rx, rx, rx * 2);
     ctx.restore();
 
@@ -738,24 +918,12 @@ export function createEffects() {
     ctx.save();
     ctx.translate(width, midY);
     ctx.scale(1, scaleY);
-    const rightGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-    rightGrad.addColorStop(0, `rgba(${rgb}, 1)`);
-    rightGrad.addColorStop(0.55, `rgba(${rgb}, 0.42)`);
-    rightGrad.addColorStop(1, `rgba(${rgb}, 0)`);
-    ctx.fillStyle = rightGrad;
+    ctx.fillStyle = cachedMilestoneGrads.right;
     ctx.fillRect(-rx, -rx, rx, rx * 2);
     ctx.restore();
 
     // Sottile filetto neon solo sui due bordi laterali, sfumato dolcemente verso alto e basso
-    const rimTop = Math.max(0, midY - ry * 0.88);
-    const rimBottom = Math.min(height, midY + ry * 0.88);
-    const rimGrad = ctx.createLinearGradient(0, rimTop, 0, rimBottom);
-    rimGrad.addColorStop(0, `rgba(${rgb}, 0)`);
-    rimGrad.addColorStop(0.28, `rgba(${rgb}, 0.9)`);
-    rimGrad.addColorStop(0.72, `rgba(${rgb}, 0.9)`);
-    rimGrad.addColorStop(1, `rgba(${rgb}, 0)`);
-
-    ctx.strokeStyle = rimGrad;
+    ctx.strokeStyle = cachedMilestoneGrads.rim;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(1.25, rimTop);
@@ -782,6 +950,20 @@ export function createEffects() {
     const alpha = (1 - age / dur) * peakAlpha;
     const rgb = CONFIG.colors.damageFlashRgb;
     const gradKey = `${width}|${height}|${rgb}`;
+
+    if (typeof document !== 'undefined') {
+      if (cachedDamageTex.key !== gradKey || !cachedDamageTex.canvas) {
+        const built = buildVignetteTexture(width, height, rgb, 0.42);
+        cachedDamageTex = built
+          ? { key: gradKey, ...built }
+          : { key: '', canvas: null, w: 0, h: 0, holeHalf: 0 };
+      }
+      if (cachedDamageTex.canvas) {
+        drawVignetteBorderStrips(ctx, cachedDamageTex, width, height, alpha);
+        return;
+      }
+    }
+
     let gradient = cachedDamageGrad.grad;
     if (cachedDamageGrad.ctx !== ctx || cachedDamageGrad.key !== gradKey || !gradient) {
       const innerRadius = Math.min(width, height) * 0.42;
@@ -806,7 +988,7 @@ export function createEffects() {
     ctx.restore();
   }
 
-  function drawEffects(ctx, width, height, effects, now, radius, getTargetPalette) {
+  function drawEffects(ctx, width, height, effects, now, radius, getTargetPalette, dpr = 1) {
     ctx.save();
 
     for (const fx of effects) {
@@ -913,20 +1095,30 @@ export function createEffects() {
         ctx.restore();
       } else if (fx.kind === 'burstComplete') {
         // Impulso luminoso lungo l'intero arco al completamento senza miss della catena
-        const pts = fx.points.map((p) => ({ x: p.nx * width, y: p.ny * height }));
-        if (pts.length >= 2) {
+        const len = fx.points.length;
+        if (len >= 2) {
+          for (let i = 0; i < len; i += 1) {
+            const p = fx.points[i];
+            let slot = arcPtsScratch[i];
+            if (!slot) {
+              slot = { x: 0, y: 0 };
+              arcPtsScratch[i] = slot;
+            }
+            slot.x = p.nx * width;
+            slot.y = p.ny * height;
+          }
           const traceArc = () => {
             ctx.beginPath();
-            ctx.moveTo(pts[0].x, pts[0].y);
-            if (pts.length === 2) {
-              ctx.lineTo(pts[1].x, pts[1].y);
+            ctx.moveTo(arcPtsScratch[0].x, arcPtsScratch[0].y);
+            if (len === 2) {
+              ctx.lineTo(arcPtsScratch[1].x, arcPtsScratch[1].y);
             } else {
-              for (let i = 1; i < pts.length - 1; i += 1) {
-                const mx = (pts[i].x + pts[i + 1].x) * 0.5;
-                const my = (pts[i].y + pts[i + 1].y) * 0.5;
-                ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+              for (let i = 1; i < len - 1; i += 1) {
+                const mx = (arcPtsScratch[i].x + arcPtsScratch[i + 1].x) * 0.5;
+                const my = (arcPtsScratch[i].y + arcPtsScratch[i + 1].y) * 0.5;
+                ctx.quadraticCurveTo(arcPtsScratch[i].x, arcPtsScratch[i].y, mx, my);
               }
-              ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+              ctx.lineTo(arcPtsScratch[len - 1].x, arcPtsScratch[len - 1].y);
             }
           };
 
@@ -1163,18 +1355,26 @@ export function createEffects() {
         const scale = isPerfect ? 1 + (ft.perfectPopScale - 1) * (1 - t) ** 2 : 1;
         const alpha = isGood ? fade * (ft.goodAlpha ?? 0.78) : fade;
 
-        ctx.save();
-        ctx.translate(x, y);
-        if (scale !== 1) {
-          ctx.scale(scale, scale);
+        const sprite = getLabelSprite(fx.text, fx.color, fontSize, dpr);
+        if (sprite) {
+          const drawW = sprite.cssW * scale;
+          const drawH = sprite.cssH * scale;
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(sprite.canvas, x - drawW * 0.5, y - drawH * 0.5, drawW, drawH);
+        } else {
+          ctx.save();
+          ctx.translate(x, y);
+          if (scale !== 1) {
+            ctx.scale(scale, scale);
+          }
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = fx.color;
+          ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(fx.text, 0, 0);
+          ctx.restore();
         }
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = fx.color;
-        ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(fx.text, 0, 0);
-        ctx.restore();
       }
     }
 

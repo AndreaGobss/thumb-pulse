@@ -46,9 +46,154 @@ function lerpHexColor(hexA, hexB, t) {
  * dentro il contesto già configurato dallo stage condiviso (`core/stage.js`).
  */
 export function createClassicRenderer() {
-  // Cache offscreen per i corpi dei target circolari (elimina shadowBlur e radialGradient a 120Hz)
+  // Cache offscreen per i corpi dei target circolari e nodi burst (elimina shadowBlur, Bezier ripetuti e radialGradient a 120Hz)
   let targetBucketKey = '';
   const targetSpriteCache = new Map();
+  const burstSpriteCache = new Map();
+  // Collezioni riusate per azzerare allocazioni di Map/Set per frame
+  const doublePairsMap = new Map();
+  const burstHeadsMinMap = new Map();
+  const burstHeadsSet = new Set();
+  const burstChainsMap = new Map();
+
+  function getBurstNodeSprite(radius, dpr, shape, concaveDepth, concaveSmooth, color, isBurstHead) {
+    if (typeof document === 'undefined') return null;
+    const st = CONFIG.target.style || {};
+    const b = CONFIG.burst;
+    const headStyle = b.headStyle || 'launch-arrow';
+    const key = `${radius.toFixed(1)}|${dpr}|${shape}|${concaveDepth.toFixed(2)}|${concaveSmooth ? 1 : 0}|${color}|${isBurstHead ? 1 : 0}|${headStyle}|${st.fillStyle}|${st.fillAlpha}|${st.glowBlurPx}|${st.glowAlpha}`;
+    const cached = burstSpriteCache.get(key);
+    if (cached) return cached;
+
+    if (burstSpriteCache.size >= 40) {
+      const oldest = burstSpriteCache.keys().next().value;
+      if (oldest !== undefined) burstSpriteCache.delete(oldest);
+    }
+
+    const glowBlur = st.glowBlurPx ?? 0;
+    const glowAlpha = st.glowAlpha ?? 0;
+    const pad = Math.ceil(Math.max(10, glowBlur * 0.9 + CONFIG.target.targetBorderWidth + 6));
+    const halfCss = Math.ceil(radius * 1.15 + pad);
+    const sizeCss = halfCss * 2;
+
+    const off = document.createElement('canvas');
+    off.width = Math.max(1, Math.ceil(sizeCss * dpr));
+    off.height = Math.max(1, Math.ceil(sizeCss * dpr));
+    const sctx = off.getContext('2d');
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sctx.translate(halfCss, halfCss);
+
+    // 1. Aura esterna (glow stratificato)
+    if (glowBlur > 0 && glowAlpha > 0.01) {
+      const gAlpha = Math.min(1, glowAlpha * (isBurstHead ? 1.15 : 0.8));
+      traceLocalBurstShape(sctx, radius, shape, concaveDepth, concaveSmooth);
+      sctx.strokeStyle = rgba(color, gAlpha * 0.24);
+      sctx.lineWidth = CONFIG.target.targetBorderWidth + Math.min(14, glowBlur * 0.65);
+      sctx.stroke();
+
+      sctx.strokeStyle = rgba(color, gAlpha * 0.42);
+      sctx.lineWidth = CONFIG.target.targetBorderWidth + Math.min(7, glowBlur * 0.32);
+      sctx.stroke();
+    }
+
+    // 2. Riempimento corpo
+    const fillAlphaBase = st.fillAlpha ?? 0.26;
+    if (fillAlphaBase > 0.005) {
+      const fillStyle = st.fillStyle || 'radial-rim';
+      const aFill = Math.min(0.65, fillAlphaBase * (isBurstHead ? 1.25 : 1.0));
+      sctx.save();
+      traceLocalBurstShape(sctx, radius, shape, concaveDepth, concaveSmooth);
+      if (fillStyle === 'flat') {
+        sctx.fillStyle = rgba(color, aFill);
+      } else if (fillStyle === 'radial-center') {
+        const g = sctx.createRadialGradient(radius * 0.15, 0, radius * 0.1, 0, 0, radius);
+        g.addColorStop(0, rgba(color, Math.min(1, aFill * 1.5)));
+        g.addColorStop(1, rgba(color, aFill * 0.35));
+        sctx.fillStyle = g;
+      } else if (fillStyle === 'radial-rim') {
+        const g = sctx.createRadialGradient(0, 0, radius * 0.12, 0, 0, radius);
+        g.addColorStop(0, rgba(color, aFill * 0.1));
+        g.addColorStop(0.7, rgba(color, aFill * 0.48));
+        g.addColorStop(1, rgba(color, Math.min(1, aFill * 1.45)));
+        sctx.fillStyle = g;
+      } else {
+        const g = sctx.createLinearGradient(-radius, 0, radius, 0);
+        g.addColorStop(0, rgba(color, aFill * 0.55));
+        g.addColorStop(1, rgba(color, Math.min(1, aFill * 1.45)));
+        sctx.fillStyle = g;
+      }
+      sctx.fill();
+      sctx.restore();
+    }
+
+    // 3. Bordo esterno nitido
+    traceLocalBurstShape(sctx, radius, shape, concaveDepth, concaveSmooth);
+    sctx.lineWidth = isBurstHead
+      ? CONFIG.target.targetBorderWidth + 0.6
+      : CONFIG.target.targetBorderWidth;
+    sctx.strokeStyle = color;
+    sctx.stroke();
+
+    if (st.innerRing) {
+      traceLocalBurstShape(
+        sctx,
+        radius * (st.innerRingRatio ?? 0.76),
+        shape,
+        concaveDepth * 0.85,
+        concaveSmooth
+      );
+      sctx.lineWidth = 1.2;
+      sctx.strokeStyle = rgba(color, st.innerRingAlpha ?? 0.36);
+      sctx.stroke();
+    }
+
+    // 4. Iconografia interna statica (tranne 'numbered' che dipende da chainIndex)
+    const innerShift = shape === 'concave' ? radius * concaveDepth * 0.28 : 0;
+    if (isBurstHead && headStyle === 'launch-arrow') {
+      const s = radius * 0.32;
+      sctx.strokeStyle = '#ffffff';
+      sctx.lineWidth = 2.6;
+      sctx.lineCap = 'round';
+      sctx.lineJoin = 'round';
+      sctx.beginPath();
+      sctx.moveTo(-s * 0.65, 0);
+      sctx.lineTo(s * 0.75, 0);
+      sctx.moveTo(s * 0.1, -s * 0.65);
+      sctx.lineTo(s * 0.75, 0);
+      sctx.lineTo(s * 0.1, s * 0.65);
+      sctx.stroke();
+    } else if (headStyle !== 'numbered') {
+      if (shape === 'chevron-disc') {
+        const s = radius * 0.28;
+        sctx.strokeStyle = isBurstHead ? '#ffffff' : color;
+        sctx.lineWidth = isBurstHead ? 2.6 : 2.1;
+        sctx.lineCap = 'round';
+        sctx.lineJoin = 'round';
+        sctx.beginPath();
+        sctx.moveTo(-s * 0.35, -s * 0.85);
+        sctx.lineTo(s * 0.55, 0);
+        sctx.lineTo(-s * 0.35, s * 0.85);
+        sctx.stroke();
+      } else {
+        const coreSize = st.coreSizePx ?? 2.5;
+        const dotR = isBurstHead ? Math.max(4, coreSize * 1.4) : Math.max(2.2, coreSize);
+        sctx.beginPath();
+        sctx.arc(innerShift, 0, dotR, 0, Math.PI * 2);
+        if (st.coreStyle === 'ring' && !isBurstHead) {
+          sctx.strokeStyle = color;
+          sctx.lineWidth = 1.8;
+          sctx.stroke();
+        } else {
+          sctx.fillStyle = isBurstHead ? '#ffffff' : color;
+          sctx.fill();
+        }
+      }
+    }
+
+    const entry = { canvas: off, halfCss, sizeCss };
+    burstSpriteCache.set(key, entry);
+    return entry;
+  }
 
   function getTargetBodySprite(radius, dpr, color, fillAlpha, withCore) {
     if (typeof document === 'undefined') return null;
@@ -184,16 +329,22 @@ export function createClassicRenderer() {
   }
 
   function drawDoubleLinks(ctx, width, height, targets) {
-    const pairs = new Map();
+    doublePairsMap.clear();
 
     for (const target of targets) {
       if (target.pairId === null) {
         continue;
       }
-      if (!pairs.has(target.pairId)) {
-        pairs.set(target.pairId, []);
+      let pair = doublePairsMap.get(target.pairId);
+      if (!pair) {
+        pair = [];
+        doublePairsMap.set(target.pairId, pair);
       }
-      pairs.get(target.pairId).push(target);
+      pair.push(target);
+    }
+
+    if (doublePairsMap.size === 0) {
+      return;
     }
 
     const linkStyle = CONFIG.target.style?.linkStyle || 'solid';
@@ -202,7 +353,7 @@ export function createClassicRenderer() {
     ctx.lineWidth = CONFIG.target.doubleLinkLineWidth;
     ctx.lineCap = 'round';
 
-    for (const pair of pairs.values()) {
+    for (const pair of doublePairsMap.values()) {
       if (pair.length !== 2) {
         continue;
       }
@@ -237,21 +388,21 @@ export function createClassicRenderer() {
   }
 
   function getBurstHeadIds(targets) {
-    const minByChain = new Map();
+    burstHeadsMinMap.clear();
+    burstHeadsSet.clear();
     for (const target of targets) {
       if (target.type !== 'burst' || target.chainId === null) {
         continue;
       }
-      const existing = minByChain.get(target.chainId);
+      const existing = burstHeadsMinMap.get(target.chainId);
       if (!existing || target.chainIndex < existing.chainIndex) {
-        minByChain.set(target.chainId, target);
+        burstHeadsMinMap.set(target.chainId, target);
       }
     }
-    const heads = new Set();
-    for (const head of minByChain.values()) {
-      heads.add(head.id);
+    for (const head of burstHeadsMinMap.values()) {
+      burstHeadsSet.add(head.id);
     }
-    return heads;
+    return burstHeadsSet;
   }
 
   /**
@@ -349,19 +500,21 @@ export function createClassicRenderer() {
    * con flusso luminoso direzionale e micro-chevron animati dallo Start verso la coda.
    */
   function drawBurstArcs(ctx, width, height, targets, now) {
-    const chains = new Map();
+    burstChainsMap.clear();
 
     for (const target of targets) {
       if (target.type !== 'burst' || target.chainId === null) {
         continue;
       }
-      if (!chains.has(target.chainId)) {
-        chains.set(target.chainId, []);
+      let list = burstChainsMap.get(target.chainId);
+      if (!list) {
+        list = [];
+        burstChainsMap.set(target.chainId, list);
       }
-      chains.get(target.chainId).push(target);
+      list.push(target);
     }
 
-    if (chains.size === 0) {
+    if (burstChainsMap.size === 0) {
       return;
     }
 
@@ -377,7 +530,7 @@ export function createClassicRenderer() {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    for (const nodes of chains.values()) {
+    for (const nodes of burstChainsMap.values()) {
       if (nodes.length < 2) {
         continue;
       }
@@ -808,7 +961,7 @@ export function createClassicRenderer() {
    * Disegna un singolo nodo burst-arc: Start prominente con freccia di lancio (`launch-arrow`),
    * nodi successivi con forma concava orientata lungo la tangente dell'arco in spazio pixel.
    */
-  function drawBurstTarget(ctx, width, height, target, now, baseRadius, isBurstHead) {
+  function drawBurstTarget(ctx, width, height, target, now, baseRadius, isBurstHead, dpr = 1) {
     const { x, y } = toPixelPos(target, width, height);
     const st = CONFIG.target.style || {};
     const b = CONFIG.burst;
@@ -877,6 +1030,39 @@ export function createClassicRenderer() {
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    const sprite = getBurstNodeSprite(
+      radius,
+      dpr,
+      shape,
+      concaveDepth,
+      concaveSmooth,
+      color,
+      isBurstHead
+    );
+    if (sprite) {
+      ctx.drawImage(
+        sprite.canvas,
+        -sprite.halfCss,
+        -sprite.halfCss,
+        sprite.sizeCss,
+        sprite.sizeCss
+      );
+      if (headStyle === 'numbered') {
+        const innerShift = shape === 'concave' ? radius * concaveDepth * 0.28 : 0;
+        ctx.save();
+        ctx.translate(innerShift, 0);
+        ctx.rotate(-tangentRad);
+        ctx.fillStyle = isBurstHead ? '#ffffff' : rgba(color, 0.95);
+        ctx.font = `700 ${Math.round(radius * (isBurstHead ? 0.56 : 0.48))}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(target.chainIndex + 1), 0, 1);
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
     }
 
     // 2. Aura esterna (glow stratificato senza shadowBlur per-frame)
@@ -1014,7 +1200,7 @@ export function createClassicRenderer() {
 
   function drawTarget(ctx, width, height, target, now, baseRadius, burstHeadIds, dpr = 1) {
     if (target.type === 'burst') {
-      drawBurstTarget(ctx, width, height, target, now, baseRadius, burstHeadIds.has(target.id));
+      drawBurstTarget(ctx, width, height, target, now, baseRadius, burstHeadIds.has(target.id), dpr);
       return;
     }
 

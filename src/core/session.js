@@ -13,9 +13,11 @@ export function createSession({
   games,
   initialModeId = CONFIG.storage.defaultMode,
   initialHapticsEnabled = CONFIG.haptics.enabled,
+  initialLimit60Hz = Boolean(CONFIG.render.limit60HzDefault),
   onPhaseChange,
   onGameOver,
   onSessionEnd,
+  onHighRefreshDetected,
 }) {
   const initialMode = Object.prototype.hasOwnProperty.call(MODES, initialModeId)
     ? initialModeId
@@ -29,10 +31,21 @@ export function createSession({
   };
 
   let hapticsEnabled = Boolean(initialHapticsEnabled);
+  let limit60Hz = Boolean(initialLimit60Hz);
   let rafId = null;
   let idleTimerId = null;
+  let forceNextFrame = false;
+  let wokeFromScheduledIdle = false;
 
-  const AMBIENT_IDLE_INTERVAL_MS = 42; // ~24 fps per micro-pulsazioni idle (sotto maxDtSeconds = 50ms)
+  // Rilevamento automatico display ad alto refresh (>75Hz) sui primi frame continui per DPR adattivo
+  let refreshSamplesCount = 0;
+  let refreshFastCount = 0;
+  let highRefreshDetected = false;
+  let lastRawRafWallMs = 0;
+
+  const AMBIENT_IDLE_INTERVAL_MS = CONFIG.loop.ambientIdleIntervalMs ?? 72; // ~14 fps per pulsazioni idle
+  const DRAG_HOLD_INTERVAL_MS = CONFIG.loop.dragHoldIntervalMs ?? 28; // ~35 fps con dito fermo in drag
+  const CAP_60HZ_MIN_INTERVAL_MS = CONFIG.loop.cap60HzMinIntervalMs ?? 13.5; // salta 1 frame su 120Hz -> 60.0 fps exact
 
   /**
    * Clock di gioco virtuale (gameTimeMs = performance.now() - clockOffsetMs):
@@ -88,6 +101,8 @@ export function createSession({
         idleTimerId = null;
       }
       lastFrameWallMs = wallNow;
+      lastRawRafWallMs = 0;
+      forceNextFrame = true;
       rafId = requestAnimationFrame(tick);
     }
     return toGameTime(wallNow);
@@ -192,15 +207,44 @@ export function createSession({
     }
 
     const wallNow = performance.now();
-    const rawDtSeconds = (wallNow - lastFrameWallMs) / 1000;
+
+    // Campionamento iniziale del refresh reale dello schermo (su max 16 frame continui, costo O(1))
+    if (!highRefreshDetected && refreshSamplesCount < 16) {
+      if (lastRawRafWallMs > 0) {
+        const rawRafDelta = wallNow - lastRawRafWallMs;
+        if (rawRafDelta >= 4 && rawRafDelta <= 25) {
+          refreshSamplesCount += 1;
+          if (rawRafDelta < 13.0) {
+            refreshFastCount += 1;
+          }
+          if (refreshSamplesCount >= 10 && refreshFastCount >= 7) {
+            highRefreshDetected = true;
+            onHighRefreshDetected?.(true);
+          }
+        }
+      }
+      lastRawRafWallMs = wallNow;
+    }
+
+    // Cap opzionale a 60 Hz: su display 120Hz salta un tick alterno senza toccare clockOffsetMs né l'input
+    const elapsedSinceLastRenderMs = wallNow - lastFrameWallMs;
+    if (limit60Hz && !forceNextFrame && elapsedSinceLastRenderMs < CAP_60HZ_MIN_INTERVAL_MS) {
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+    forceNextFrame = false;
+
+    const rawDtSeconds = elapsedSinceLastRenderMs / 1000;
     const clampedDtSeconds = Math.min(Math.max(rawDtSeconds, 0), CONFIG.loop.maxDtSeconds);
     lastFrameWallMs = wallNow;
 
-    // Se il frame ha subito una pausa lunga, sposta l'offset del clock dello scarto soppresso
-    if (rawDtSeconds > CONFIG.loop.maxDtSeconds) {
+    // Se il frame ha subito una pausa/lag spike reale (non un nostro idle-ambient intenzionale),
+    // sposta l'offset del clock dello scarto soppresso
+    if (!wokeFromScheduledIdle && rawDtSeconds > CONFIG.loop.maxDtSeconds) {
       const skippedMs = (rawDtSeconds - clampedDtSeconds) * 1000;
       clockOffsetMs += skippedMs;
     }
+    wokeFromScheduledIdle = false;
 
     const gameNow = toGameTime(wallNow);
     const game = getActiveGame();
@@ -212,18 +256,24 @@ export function createSession({
 
     stage.render(buildRenderState(), gameNow, clampedDtSeconds, game.renderer);
 
-    // Policy di risparmio energetico opzionale (es. LinkClear fermo tra una mossa e l'altra)
+    // Policy di risparmio energetico opzionale (es. LinkClear fermo o dito in pausa durante un drag)
     const framePolicy = game.getFramePolicy ? game.getFramePolicy(gameNow) : 'continuous';
     if (framePolicy === 'idle') {
+      lastRawRafWallMs = 0;
       return;
     }
-    if (framePolicy === 'idle-ambient') {
+    if (framePolicy === 'idle-ambient' || framePolicy === 'drag-hold') {
+      lastRawRafWallMs = 0;
+      const delayMs =
+        framePolicy === 'drag-hold' ? DRAG_HOLD_INTERVAL_MS : AMBIENT_IDLE_INTERVAL_MS;
       idleTimerId = setTimeout(() => {
         idleTimerId = null;
         if (sessionState.phase === 'playing' && rafId === null) {
+          forceNextFrame = true;
+          wokeFromScheduledIdle = true;
           rafId = requestAnimationFrame(tick);
         }
-      }, AMBIENT_IDLE_INTERVAL_MS);
+      }, delayMs);
       return;
     }
 
@@ -440,6 +490,14 @@ export function createSession({
     hapticsEnabled = Boolean(value);
   }
 
+  function setLimit60Hz(value) {
+    limit60Hz = Boolean(value);
+  }
+
+  function isHighRefreshDisplay() {
+    return highRefreshDetected;
+  }
+
   /** Ridisegna il frame corrente (utile su resize in menu, pausa o game over). */
   function renderCurrentFrame() {
     const now = sessionState.phase === 'playing' ? toGameTime(performance.now()) : frozenGameTime;
@@ -455,6 +513,8 @@ export function createSession({
     returnToMenu,
     setMode,
     setHapticsEnabled,
+    setLimit60Hz,
+    isHighRefreshDisplay,
     renderCurrentFrame,
     handlePointerDown,
     handlePointerMove,

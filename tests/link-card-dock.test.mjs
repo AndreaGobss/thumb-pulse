@@ -958,6 +958,81 @@ await test('Chain escalation: config thresholds (Flow 6/10, Clear 6/9), live dra
   assert.equal(h.engine.getFramePolicy(h.getNow()), 'idle');
 });
 
+// 12. Nova & Beam 6+ Overcharge (13-cell star & +/x cross laser)
+await test('Nova & Beam 6+ Overcharge: base below 6, 13-cell star & +/x cross at 6+', () => {
+  const cfg = resolveLinkConfig('linkFlow');
+  const board = createLinkBoard(cfg);
+  board.reset(cfg, 5);
+  for (let i = 0; i < 40; i += 1) if (!board.updatePhysics(0.05, 0).anyMoving) break;
+  const grid = board.getGrid();
+
+  // Clear all specials and normalize grid
+  for (let r = 0; r < grid.length; r += 1) {
+    for (let c = 0; c < grid[r].length; c += 1) {
+      grid[r][c].type = 0;
+      grid[r][c].special = null;
+    }
+  }
+
+  // Place Nova at center (3, 3) and test 5-node chain vs 6-node chain
+  const nova = grid[3][3];
+  nova.special = 'nova';
+  nova.type = -1;
+  const chain5Nova = [grid[0][0], grid[1][0], grid[2][0], grid[2][1], grid[2][2]];
+  // Put Nova at the end of a 5-node and 6-node contiguous chain
+  const chain5WithNova = [grid[1][1], grid[1][2], grid[2][2], grid[2][3], nova];
+  const resNova5 = resolveChainSpecialEffects(chain5WithNova, board, cfg);
+  assert.equal(resNova5.novaOvercharged, false, '5-node chain must NOT overcharge Nova');
+  assert.equal(resNova5.blastNodeIds.has(grid[3][5].id), false, '5-node Nova must not hit radius-2 tip (5,3)');
+  assert.equal(resNova5.blastNodeIds.has(grid[5][3].id), false, '5-node Nova must not hit radius-2 tip (3,5)');
+
+  const chain6WithNova = [grid[0][1], ...chain5WithNova];
+  const resNova6 = resolveChainSpecialEffects(chain6WithNova, board, cfg);
+  assert.equal(resNova6.novaOvercharged, true, '6-node chain must overcharge Nova');
+  // All 4 cardinal tips (3,1), (3,5), (1,3), (5,3) must be blasted
+  assert.equal(resNova6.blastNodeIds.has(grid[1][3].id), true, 'Overcharged Nova must hit North tip');
+  assert.equal(resNova6.blastNodeIds.has(grid[5][3].id), true, 'Overcharged Nova must hit South tip');
+  assert.equal(resNova6.blastNodeIds.has(grid[3][1].id), true, 'Overcharged Nova must hit West tip');
+  assert.equal(resNova6.blastNodeIds.has(grid[3][5].id), true, 'Overcharged Nova must hit East tip');
+
+  // Impatto buff on a 6-node chain without Nova must stay 3x3 (not expanded to 13 cells)
+  nova.special = null;
+  nova.type = 0;
+  const resImpact6 = resolveChainSpecialEffects(chain6WithNova, board, cfg, { impactActive: true });
+  assert.equal(resImpact6.impactTriggered, true);
+  assert.equal(resImpact6.blastNodeIds.has(grid[5][3].id), false, 'Impatto must stay 3x3');
+
+  // Place Beam at center (3, 3): orthogonal entry (from (2,3) -> horizontal dc=1, dr=0)
+  const beam = grid[3][3];
+  beam.special = 'beam';
+  beam.type = -1;
+  const chain5BeamOrtho = [grid[1][0], grid[2][0], grid[3][0], grid[3][1], grid[3][2]];
+  // Make it length 5 ending on beam:
+  const c5Ortho = [grid[2][0], grid[3][0], grid[3][1], grid[3][2], beam];
+  const resBeam5 = resolveChainSpecialEffects(c5Ortho, board, cfg);
+  assert.equal(resBeam5.beamOvercharged, false, '5-node chain must NOT overcharge Beam');
+  assert.equal(resBeam5.beamRays.length, 1, '5-node Beam fires single ray');
+  assert.equal(resBeam5.blastNodeIds.has(grid[3][6].id), true, 'Horizontal ray hits row 3');
+  assert.equal(resBeam5.blastNodeIds.has(grid[7][3].id), false, 'Single horizontal ray must not hit col 3');
+
+  const c6Ortho = [grid[1][0], ...c5Ortho];
+  const resBeam6Ortho = resolveChainSpecialEffects(c6Ortho, board, cfg);
+  assert.equal(resBeam6Ortho.beamOvercharged, true, '6-node chain must overcharge Beam');
+  assert.equal(resBeam6Ortho.beamRays.length, 2, 'Overcharged orthogonal Beam fires + cross (2 rays)');
+  assert.equal(resBeam6Ortho.blastNodeIds.has(grid[3][6].id), true, 'Cross + hits row 3');
+  assert.equal(resBeam6Ortho.blastNodeIds.has(grid[7][3].id), true, 'Cross + hits col 3');
+  assert.equal(resBeam6Ortho.blastNodeIds.has(grid[0][3].id), true, 'Cross + hits top of col 3');
+
+  // Diagonal entry into Beam at (3,3) from (2,2) -> (dc=1, dr=1), perpendicular (-1, 1) forms ×
+  const c6Diag = [grid[0][0], grid[0][1], grid[1][1], grid[1][2], grid[2][2], beam];
+  const resBeam6Diag = resolveChainSpecialEffects(c6Diag, board, cfg);
+  assert.equal(resBeam6Diag.beamOvercharged, true);
+  assert.equal(resBeam6Diag.beamRays.length, 2, 'Overcharged diagonal Beam fires × cross (2 rays)');
+  assert.equal(resBeam6Diag.blastNodeIds.has(grid[6][6].id), true, 'Cross × hits main diagonal \\');
+  assert.equal(resBeam6Diag.blastNodeIds.has(grid[0][6].id), true, 'Cross × hits anti-diagonal /');
+  assert.equal(resBeam6Diag.blastNodeIds.has(grid[6][0].id), true, 'Cross × hits lower anti-diagonal /');
+});
+
 const failed = results.filter((r) => !r.ok);
 console.log(`\nSummary: ${results.length - failed.length}/${results.length} passed`);
 if (failed.length > 0) {

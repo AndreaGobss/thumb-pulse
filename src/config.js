@@ -178,7 +178,7 @@ export const MODES = {
       start: 100,
       // Energia più severa: 3-4 errori ravvicinati portano al Game Over
       missDamage: 30,
-      doubleMissDamage: 38,
+      doubleMissDamage: 30,
       burstNodeMissDamage: 14,
       perfectHeal: 2.5,
       goodHeal: 0.75,
@@ -211,8 +211,8 @@ export const MODES = {
     },
     // Toggle configurabili per meccanica: mettere a false per disattivarle con ri-normalizzazione automatica
     mechanics: {
-      swipe: true,
-      doubleTap: false,
+      swipe: false,
+      doubleTap: true,
       burstChain: false,
     },
     burst: {
@@ -289,8 +289,11 @@ export const CONFIG = {
   },
 
   render: {
-    // Limite superiore al DPR per mantenere 60 fps stabili su display ad altissima densità
+    // Limite superiore al DPR a 60Hz; su display ad alto refresh (>75Hz) usa highRefreshMaxDpr per ridurre fillrate e calore
     maxDpr: 2,
+    highRefreshMaxDpr: 1.65,
+    // Valore iniziale del toggle "Limita a 60 Hz" nelle Impostazioni (persistito in storage.js)
+    limit60HzDefault: false,
     // Guida tratteggiata della comfort zone in Classic: disattivata di default per non sovrapporsi ai puntini di sfondo
     showComfortZoneGuide: false,
     // Matrice di micro-puntini discreti sullo sfondo statico del canvas (pre-cachata al resize, zero costo per-frame)
@@ -316,6 +319,13 @@ export const CONFIG = {
   loop: {
     // Clamp massimo per dt (secondi): l'eventuale scarto soppresso viene sommato a clockOffsetMs
     maxDtSeconds: 0.05,
+    // Soglia minima tra due frame renderizzati quando l'utente abilita il cap 60 Hz (ms):
+    // su 120Hz (8.33ms) salta esattamente 1 frame -> 60.0 fps; su 60Hz (16.67ms) non salta mai frame
+    cap60HzMinIntervalMs: 13.5,
+    // Cadenza idle-ambient (ms) per micro-pulsazioni nodi speciali/armati in LinkClear (~14 fps)
+    ambientIdleIntervalMs: 72,
+    // Cadenza di mantenimento (ms) quando il dito è fermo a pensare durante un drag LinkClear (~35 fps)
+    dragHoldIntervalMs: 28,
     // Micro-countdown al Resume (ms). Impostare a 0 per ripartire istantaneamente.
     resumeCountdownMs: 900,
     resumeCountdownSteps: 3,

@@ -44,6 +44,9 @@ function bootstrap() {
   const audio = createAudio(initialSettings);
 
   let ui = null;
+  let limit60HzEnabled = Boolean(initialSettings.limit60Hz);
+  let highRefreshDetected = false;
+  let resizeFn = null;
 
   // Registro dei game engine disponibili (Classic + LinkClear)
   const games = {
@@ -68,6 +71,15 @@ function bootstrap() {
     games,
     initialModeId: CONFIG.storage.defaultMode,
     initialHapticsEnabled: initialSettings.hapticsEnabled,
+    initialLimit60Hz: limit60HzEnabled,
+    onHighRefreshDetected(isHighRefresh) {
+      if (highRefreshDetected === isHighRefresh) return;
+      highRefreshDetected = isHighRefresh;
+      // Su display >75Hz non limitati a 60Hz applica automaticamente highRefreshMaxDpr
+      if (!limit60HzEnabled) {
+        resizeFn?.();
+      }
+    },
     onPhaseChange(snapshot) {
       if (snapshot.modeId === 'linkFlow') {
         syncLinkBoardBottom();
@@ -163,6 +175,11 @@ function bootstrap() {
           navigator.vibrate(CONFIG.haptics.hitDurationMs);
         }
       }
+      if (partial.limit60Hz !== undefined) {
+        limit60HzEnabled = Boolean(next.limit60Hz);
+        session.setLimit60Hz(limit60HzEnabled);
+        resizeFn?.();
+      }
     },
     onVolumePreview() {
       audio.unlock();
@@ -196,17 +213,25 @@ function bootstrap() {
     document.documentElement.style.setProperty('--link-board-bottom', `${bottomPx}px`);
   }
 
+  function resolveMaxDpr() {
+    if (!limit60HzEnabled && highRefreshDetected) {
+      return CONFIG.render.highRefreshMaxDpr || CONFIG.render.maxDpr;
+    }
+    return CONFIG.render.maxDpr;
+  }
+
   function handleResize() {
     const rect = canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     const safeAreaTop = readSafeAreaTopPx();
 
-    stage.resize(rect.width, rect.height, dpr, safeAreaTop);
+    stage.resize(rect.width, rect.height, dpr, safeAreaTop, resolveMaxDpr());
     syncLinkBoardBottom();
     input.updateBounds();
     session.renderCurrentFrame();
   }
 
+  resizeFn = handleResize;
   handleResize();
 
   window.addEventListener('resize', handleResize);

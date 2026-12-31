@@ -23,11 +23,17 @@ export function createAudio(initialSettings = {}) {
   let delayFeedback = null;
   let delayFilter = null;
   let delayWet = null;
+  let delayFeedbackConnected = false;
   let noiseBuffer = null;
   let primed = false;
   let currentTier = 0;
   let lastBurstScheduledTime = 0;
   let lastLandTickTime = 0;
+  let muteSuspendTimerId = null;
+  let idleSuspendTimerId = null;
+  let suspendedByIdle = false;
+
+  const AUDIO_IDLE_SUSPEND_MS = 4000; // sospende il DSP dopo 4s di silenzio (es. LinkClear fermo)
 
   // Stato runtime controllato da UI/storage e pausa del game loop
   let enabled =
@@ -39,6 +45,47 @@ export function createAudio(initialSettings = {}) {
       ? Math.max(0, Math.min(1, initialSettings.masterVolume))
       : cfg.masterVolume;
   let suspendedByGame = false;
+
+  function clearAudioTimers() {
+    if (muteSuspendTimerId !== null) {
+      clearTimeout(muteSuspendTimerId);
+      muteSuspendTimerId = null;
+    }
+    if (idleSuspendTimerId !== null) {
+      clearTimeout(idleSuspendTimerId);
+      idleSuspendTimerId = null;
+    }
+  }
+
+  function scheduleIdleSuspend() {
+    if (idleSuspendTimerId !== null) {
+      clearTimeout(idleSuspendTimerId);
+      idleSuspendTimerId = null;
+    }
+    if (!ctx || !enabled || suspendedByGame) return;
+    idleSuspendTimerId = setTimeout(() => {
+      idleSuspendTimerId = null;
+      if (ctx && ctx.state === 'running' && !suspendedByGame && enabled) {
+        suspendedByIdle = true;
+        ctx.suspend().catch(() => {});
+      }
+    }, AUDIO_IDLE_SUSPEND_MS);
+  }
+
+  function setDelayFeedbackActive(active) {
+    if (!delayFeedback || !delayNode) return;
+    if (active && !delayFeedbackConnected) {
+      delayFeedback.connect(delayNode);
+      delayFeedbackConnected = true;
+    } else if (!active && delayFeedbackConnected) {
+      try {
+        delayFeedback.disconnect(delayNode);
+      } catch (_err) {
+        // Safe fallback se già disconnesso
+      }
+      delayFeedbackConnected = false;
+    }
+  }
 
   // ---------- contesto, filtri persistenti, bus delay e sblocco ----------
 
@@ -92,7 +139,8 @@ export function createAudio(initialSettings = {}) {
     delayFilter.connect(delayWet);
     delayWet.connect(master);
     delayFilter.connect(delayFeedback);
-    delayFeedback.connect(delayNode);
+    // Il loop di feedback resta disconnesso finché delayWet è 0 (Tier < 2) per non far girare il DSP a vuoto
+    delayFeedbackConnected = false;
 
     // 0.35 s di rumore bianco riutilizzato da tutti i transienti click e whoosh
     const length = Math.floor(ctx.sampleRate * 0.35);
@@ -110,10 +158,12 @@ export function createAudio(initialSettings = {}) {
    * sospeso (solo se non congelato dalla pausa di gioco) ed esegue un buffer silenzioso per Safari.
    */
   function unlock() {
+    if (!enabled) return;
     const c = ensureContext();
     if (!c) return;
 
     if (!suspendedByGame && c.state !== 'running') {
+      suspendedByIdle = false;
       c.resume().catch(() => {
         // Alcuni browser richiedono un altro gesto utente: al prossimo tap si riprova
       });
@@ -127,30 +177,46 @@ export function createAudio(initialSettings = {}) {
       src.start(0);
       primed = true;
     }
+    scheduleIdleSuspend();
   }
 
   document.addEventListener('visibilitychange', () => {
-    // Non riattiva mai l'audio mentre la partita è congelata in pausa
-    if (!document.hidden && !suspendedByGame && enabled && ctx && ctx.state === 'suspended') {
+    // Non riattiva mai l'audio mentre la partita è congelata in pausa o in idle silenzioso
+    if (
+      !document.hidden &&
+      !suspendedByGame &&
+      !suspendedByIdle &&
+      enabled &&
+      ctx &&
+      ctx.state === 'suspended'
+    ) {
       ctx.resume().catch(() => {});
     }
   });
 
   function canPlay() {
-    return (
-      cfg.enabled &&
-      enabled &&
-      masterVolume > 0.001 &&
-      !suspendedByGame &&
-      ctx !== null &&
-      ctx.state === 'running'
-    );
+    if (!cfg.enabled || !enabled || masterVolume <= 0.001 || suspendedByGame || ctx === null) {
+      return false;
+    }
+    if (ctx.state === 'suspended' && suspendedByIdle) {
+      suspendedByIdle = false;
+      ctx.resume().catch(() => {});
+      scheduleIdleSuspend();
+      return true;
+    }
+    if (ctx.state !== 'running') {
+      return false;
+    }
+    scheduleIdleSuspend();
+    return true;
   }
 
   // ---------- controllo pausa/riprendi e impostazioni ----------
 
   function suspend() {
     suspendedByGame = true;
+    suspendedByIdle = false;
+    clearAudioTimers();
     if (ctx && ctx.state === 'running') {
       ctx.suspend().catch(() => {});
     }
@@ -159,7 +225,9 @@ export function createAudio(initialSettings = {}) {
   function resume() {
     suspendedByGame = false;
     if (enabled && ctx && ctx.state === 'suspended') {
+      suspendedByIdle = false;
       ctx.resume().catch(() => {});
+      scheduleIdleSuspend();
     }
   }
 
@@ -174,8 +242,30 @@ export function createAudio(initialSettings = {}) {
 
   function setEnabled(nextEnabled) {
     enabled = Boolean(nextEnabled);
+    if (muteSuspendTimerId !== null) {
+      clearTimeout(muteSuspendTimerId);
+      muteSuspendTimerId = null;
+    }
     if (master && ctx) {
       master.gain.setTargetAtTime(enabled ? masterVolume : 0, ctx.currentTime, 0.015);
+      if (!enabled) {
+        if (idleSuspendTimerId !== null) {
+          clearTimeout(idleSuspendTimerId);
+          idleSuspendTimerId = null;
+        }
+        suspendedByIdle = false;
+        // Sospende realmente il DSP dopo il fade-out di 15ms invece di lasciarlo acceso a volume 0
+        muteSuspendTimerId = setTimeout(() => {
+          muteSuspendTimerId = null;
+          if (!enabled && ctx && ctx.state === 'running') {
+            ctx.suspend().catch(() => {});
+          }
+        }, 45);
+      } else if (!suspendedByGame && ctx.state === 'suspended') {
+        suspendedByIdle = false;
+        ctx.resume().catch(() => {});
+        scheduleIdleSuspend();
+      }
     }
   }
 
@@ -214,6 +304,7 @@ export function createAudio(initialSettings = {}) {
 
       const targetWet = tier >= 2 ? tCfg.tier2DelayWet : 0;
       delayWet.gain.setTargetAtTime(targetWet, now, 0.03);
+      setDelayFeedbackActive(tier >= 2 && targetWet > 0.001);
     }
   }
 
@@ -962,9 +1053,11 @@ export function createAudio(initialSettings = {}) {
     const c = ensureContext();
     if (!c) return;
     if (c.state === 'suspended') {
+      suspendedByIdle = false;
       c.resume().catch(() => {});
     }
     if (c.state !== 'running') return;
+    scheduleIdleSuspend();
 
     master.gain.value = masterVolume;
     triggerClick({
